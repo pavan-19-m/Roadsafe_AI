@@ -154,6 +154,6 @@ class ShapRequest(BaseModel):
 
 
 class ReportCreateRequest(BaseModel):
-    title: str = Field(default="RoadSafe AI Research Evaluation Report", min_length=3, max_length=255)
-    report_type: str = Field(default="evaluation_summary")
+    title: Optional[str] = Field(default=None, max_length=255)
+    report_type: str = Field(default="model_evaluation")
     dataset_id: Optional[str] = None

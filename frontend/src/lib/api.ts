@@ -72,3 +72,33 @@ export async function apiRequest<T>(
   }
   return res.text() as unknown as T;
 }
+
+export async function fetchAuthenticatedBlob(path: string): Promise<Blob> {
+  const headers = new Headers();
+  const token = sessionStorage.getItem("roadsafe_access_token");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const res = await fetch(`${API_BASE}${path}`, { headers, credentials: "include" });
+  if (!res.ok) {
+    let msg = `Download failed (${res.status})`;
+    try {
+      const errBody = await res.json();
+      msg = errBody.detail || msg;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(msg, res.status);
+  }
+  return res.blob();
+}
+
+export async function downloadAuthenticatedFile(path: string, fallbackFilename: string): Promise<void> {
+  const blob = await fetchAuthenticatedBlob(path);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fallbackFilename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
