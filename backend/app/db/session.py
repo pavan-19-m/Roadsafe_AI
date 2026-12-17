@@ -35,6 +35,20 @@ engine = _build_engine()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
+def rebind_engine():
+    """Clear cached settings/storage and rebind engine & SessionLocal to current env."""
+    global engine
+    from ..storage.factory import get_storage
+
+    get_settings.cache_clear()
+    get_storage.cache_clear()
+    if engine is not None:
+        engine.dispose()
+    engine = _build_engine()
+    SessionLocal.configure(bind=engine)
+    return engine
+
+
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:

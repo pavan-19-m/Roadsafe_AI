@@ -4,6 +4,7 @@ import io
 import os
 import tempfile
 from pathlib import Path
+import pytest
 from docx import Document
 from fastapi.testclient import TestClient
 
@@ -15,16 +16,26 @@ os.environ["USE_CELERY_BROKER"] = "false"
 
 from backend.app.db.base import Base  # noqa: E402
 from backend.app.db.models import Dataset, ImageAnalysis, ModelRecord, Prediction, TrainingJob, User  # noqa: E402
-from backend.app.db.session import SessionLocal, engine  # noqa: E402
+from backend.app.db import session as db_session  # noqa: E402
+from backend.app.db.session import SessionLocal  # noqa: E402
 from backend.app.main import app  # noqa: E402
 from backend.app.security.auth import hash_password  # noqa: E402
 from backend.app.services.report_studio import REPORT_CATEGORIES  # noqa: E402
 from backend.app.storage.factory import get_storage  # noqa: E402
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _isolate_report_studio_runtime():
+    os.environ["APP_ENV"] = "test"
+    os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP_DIR / 'test_studio.db').as_posix()}"
+    os.environ["LOCAL_STORAGE_DIR"] = str(_TMP_DIR / "storage")
+    os.environ["USE_CELERY_BROKER"] = "false"
+    db_session.rebind_engine()
+
+
 def _setup_users():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.drop_all(bind=db_session.engine)
+    Base.metadata.create_all(bind=db_session.engine)
     db = SessionLocal()
     try:
         admin = User(email="admin@roadsafe.ai", full_name="Admin", password_hash=hash_password("Pass123!@#"), role="ADMIN")

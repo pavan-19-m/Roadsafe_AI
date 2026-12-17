@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import app, bootstrap_default_users
 from backend.app.db.base import Base
-from backend.app.db.session import engine
+from backend.app.db import session as db_session
 from backend.app.ml.preprocessing import clean_and_validate_dataframe, prepare_stratified_splits
 from backend.app.ml.kan import StandaloneKAN
 from backend.app.ml.haka import HAKAModel
@@ -42,9 +42,21 @@ from backend.app.security.upload_security import validate_csv_upload, validate_i
 from backend.app.core.exceptions import AppError
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _isolate_v2_runtime():
+    os.environ["DATABASE_URL"] = (
+        f"sqlite:///{(_TEST_RUNTIME / 'test_roadsafe_v2.db').as_posix()}"
+    )
+    os.environ["STORAGE_BACKEND"] = "local"
+    os.environ["LOCAL_STORAGE_DIR"] = (_TEST_RUNTIME / "storage_objects").as_posix()
+    os.environ["USE_CELERY_BROKER"] = "false"
+    os.environ["APP_ENV"] = "test"
+    db_session.rebind_engine()
+
+
 @pytest.fixture(scope="module")
 def client():
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=db_session.engine)
     bootstrap_default_users()
     with TestClient(app) as c:
         yield c

@@ -16,7 +16,8 @@ from .core.logging import configure_logging, request_id_ctx
 from .core.metrics import HTTP_REQUEST_DURATION, HTTP_REQUESTS_TOTAL
 from .db.base import Base
 from .db.models import TrainingJob, User
-from .db.session import SessionLocal, engine
+from .db import session as db_session
+from .db.session import SessionLocal
 from .security.auth import hash_password
 
 
@@ -50,7 +51,7 @@ async def lifespan(_: FastAPI):
     if settings.SENTRY_DSN:
         import sentry_sdk
         sentry_sdk.init(dsn=settings.SENTRY_DSN, traces_sample_rate=0.1)
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=db_session.engine)
     bootstrap_default_users()
     from .services.image_service import register_bundled_road_model
     from .services.bundled_runtime_service import restore_bundled_runtime

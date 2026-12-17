@@ -218,7 +218,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 p-4 focus:outline-none lg:p-6">
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl min-w-0 flex-1 overflow-x-hidden p-4 focus:outline-none lg:p-6">
           {children}
         </main>
       </div>

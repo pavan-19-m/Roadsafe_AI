@@ -13,6 +13,7 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+import pytest
 import torch
 from docx import Document
 from fastapi.testclient import TestClient
@@ -31,7 +32,7 @@ os.environ["LOCAL_STORAGE_DIR"] = str(_STORAGE_COPY)
 os.environ["USE_CELERY_BROKER"] = "false"
 
 from backend.app.db.models import ImageAnalysis, ModelRecord, User  # noqa: E402
-from backend.app.db.session import SessionLocal  # noqa: E402
+from backend.app.db.session import SessionLocal, rebind_engine  # noqa: E402
 from backend.app.main import app  # noqa: E402
 from backend.app.ml.accident_cnn import ACCIDENT_CLASSES, accident_eval_transforms, build_accident_resnet18  # noqa: E402
 from backend.app.ml.damage_archive import DAMAGE_CLASSES  # noqa: E402
@@ -47,6 +48,15 @@ from backend.app.services.model_service import (  # noqa: E402
 from backend.app.services.shap_reasoning_service import build_shap_reasoning_report  # noqa: E402
 from backend.app.services.structured_report_service import build_structured_image_report  # noqa: E402
 from backend.models.image_cnn import RoadHazardCNN  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _isolate_phase5_runtime():
+    os.environ["APP_ENV"] = "test"
+    os.environ["DATABASE_URL"] = f"sqlite:///{_DB_COPY.as_posix()}"
+    os.environ["LOCAL_STORAGE_DIR"] = str(_STORAGE_COPY)
+    os.environ["USE_CELERY_BROKER"] = "false"
+    rebind_engine()
 
 
 def _make_png_bytes(w=128, h=128, color=(120, 40, 40)) -> bytes:
