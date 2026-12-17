@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import App from "../App";
 import { AuthProvider } from "../lib/auth";
+import { Layout } from "../components/Layout";
 import { LoginPage } from "../pages/LoginPage";
 import { ShapReasoningReport, ShapReasoningData } from "../components/ShapReasoningReport";
 
@@ -57,6 +58,26 @@ describe("LoginPage & Authentication UI", () => {
     expect(screen.getByLabelText(/Full Name/i)).toBeInTheDocument();
     expect((screen.getByLabelText(/Email/i) as HTMLInputElement).value).toBe("");
     expect((screen.getByLabelText(/Password/i) as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("Application Shell & Grouped Navigation", () => {
+  it("renders grouped navigation sections, skip link, Report Studio, and excludes Research Paper Studio", () => {
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <AuthProvider>
+          <Layout>
+            <div>Dashboard Content</div>
+          </Layout>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/Skip to main content/i)).toBeInTheDocument();
+    expect(screen.getByText(/Prediction & XAI/i)).toBeInTheDocument();
+    expect(screen.getByText(/Computer Vision/i)).toBeInTheDocument();
+    expect(screen.getByText(/Data & Models/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Report Studio/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/Research Paper Studio/i)).not.toBeInTheDocument();
   });
 });
 

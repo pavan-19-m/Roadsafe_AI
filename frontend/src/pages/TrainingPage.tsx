@@ -6,7 +6,7 @@ import { useAuth } from "../lib/auth";
 import { ErrorAlert, PageHeader, StatusBadge } from "../components/UiPrimitives";
 
 const algorithms = ["haka", "standalone_kan", "logistic_regression", "gradient_boosting", "random_forest", "majority"];
-const input = "rounded border border-slate-700 bg-slate-950 p-2";
+const input = "rs-input";
 interface Dataset { id: string; name: string; row_count: number; selected_features: string[]; is_synthetic: boolean }
 interface Job {
   id: string; model_type: string; status: string; progress: number; logs: string[];

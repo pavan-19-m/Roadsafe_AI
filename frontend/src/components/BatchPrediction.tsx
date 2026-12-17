@@ -139,7 +139,7 @@ export function BatchPrediction({ modelId }: { modelId: string }) {
       <div className="flex flex-wrap gap-3">
         <button className="rs-btn-primary px-3 py-1" onClick={exportCsv}>Export CSV</button>
         <button className="rs-btn-primary px-3 py-1" onClick={() => download(JSON.stringify(result, null, 2), "batch-explanations.json", "application/json")}>Export explanations</button>
-        <select className="bg-slate-950" aria-label="Filter rows" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }}>
+        <select className="rs-select" aria-label="Filter rows" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }}>
           <option value="all">All rows</option><option value="incorrect">Misclassified</option><option value="rejected">Rejected</option>
         </select>
       </div>
@@ -150,7 +150,7 @@ export function BatchPrediction({ modelId }: { modelId: string }) {
             <li key={feature.name}>{feature.name} · {feature.mean_absolute_shap.toFixed(5)} mean |SHAP|</li>)}</ul>
         </div>)}
       </details>
-      <label>Find records <input className="bg-slate-950 p-2" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} /></label>
+      <label className="text-xs text-[#9FB0BF]">Find records <input className="rs-input ml-1" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} /></label>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm">
         <thead><tr>{["Row", "Actual", "Predicted", ...labels, "Explanation"].map((label) => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{rows.slice(page * 20, (page + 1) * 20).map((row) => <tr key={row.row_id}>
@@ -161,18 +161,18 @@ export function BatchPrediction({ modelId }: { modelId: string }) {
         </tr>)}</tbody>
       </table></div>
       <div className="flex gap-4"><button disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page + 1}</span><button disabled={(page + 1) * 20 >= rows.length} onClick={() => setPage(page + 1)}>Next</button></div>
-      {selected && <div className="space-y-2 border-t border-slate-700 pt-3">
+      {selected && <div className="space-y-2 border-t border-[#243A4E] pt-3">
         <h3>Row {selected.source_row}</h3>
         {selected.reason && <p>{selected.reason}</p>}
         {selected.warnings?.map((warning) => <p key={warning}>{warning}</p>)}
         {attribution && <>
-          <label>Explained class <select className="bg-slate-950" value={selectedClass} onChange={(e) => setClass(Number(e.target.value))}>
+          <label className="text-xs text-[#9FB0BF]">Explained class <select className="rs-select ml-1" value={selectedClass} onChange={(e) => setClass(Number(e.target.value))}>
             {labels.map((label, index) => <option key={label} value={index}>{label}</option>)}
           </select></label>
           <p>Baseline {attribution.base_value.toFixed(4)} · Output {attribution.model_output.toFixed(4)} · Residual {attribution.additivity_residual.toExponential(2)}</p>
           {waterfall.map(({ feature, shap_value, start, end }) => <div key={feature} className="grid grid-cols-3 items-center gap-2">
             <span>{feature}</span><span>{shap_value >= 0 ? "+" : ""}{shap_value.toFixed(5)}</span>
-            <span className="relative block h-3 bg-slate-800" title={`Cumulative probability ${start.toFixed(5)} → ${end.toFixed(5)}`}>
+            <span className="relative block h-3 rounded bg-[#0D151D]" title={`Cumulative probability ${start.toFixed(5)} → ${end.toFixed(5)}`}>
               <span className={shap_value >= 0 ? "absolute h-3 bg-sky-400" : "absolute h-3 bg-orange-400"}
                 style={{ left: `${(Math.min(start, end) - minimum) / range * 100}%`,
                   width: `${Math.abs(shap_value) / range * 100}%` }} />

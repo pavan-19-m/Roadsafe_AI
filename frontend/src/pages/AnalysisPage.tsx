@@ -99,20 +99,20 @@ export function AnalysisPage() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            <p className="mt-3 text-[11px] text-slate-400">{eda.disclaimer}</p>
+            <p className="mt-3 text-[11px] text-[#9FB0BF]">{eda.disclaimer}</p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-            <h2 className="mb-3 text-sm font-semibold text-slate-200">Missing Values Profile</h2>
+          <div className="rs-card p-4">
+            <h2 className="mb-3 text-sm font-semibold text-[#F2F4F5]">Missing Values Profile</h2>
             {eda.missing_values.length === 0 ? (
-              <div className="text-xs text-slate-400">No missing values detected in this dataset.</div>
+              <div className="text-xs text-[#9FB0BF]">No missing values detected in this dataset.</div>
             ) : (
               <div className="h-60">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={eda.missing_values}>
-                    <XAxis dataKey="column" stroke="#94a3b8" fontSize={10} />
-                    <YAxis stroke="#94a3b8" fontSize={11} />
-                    <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#1e293b", color: "#f1f5f9" }} />
+                    <XAxis dataKey="column" stroke="#9FB0BF" fontSize={10} />
+                    <YAxis stroke="#9FB0BF" fontSize={11} />
+                    <Tooltip contentStyle={{ backgroundColor: "#14222E", borderColor: "#243A4E", color: "#F2F4F5" }} />
                     <Bar dataKey="missing_count" fill="#38bdf8" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>

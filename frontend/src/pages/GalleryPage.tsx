@@ -128,7 +128,7 @@ export function GalleryPage() {
                   <StatusBadge status={it.predicted_class} />
                   <span className="text-[#A7B1BA]">{(it.confidence * 100).toFixed(1)}%</span>
                 </div>
-                <p className="text-[11px] text-slate-400">{it.model_version ? `Model v${it.model_version} · ` : ""}{new Date(it.created_at).toLocaleString()} · {it.target_layer}</p>
+                <p className="text-[11px] text-[#9FB0BF]">{it.model_version ? `Model v${it.model_version} · ` : ""}{new Date(it.created_at).toLocaleString()} · {it.target_layer}</p>
                 {it.experiment_id && <a className="text-xs underline" href="/experiments">Experiment {it.experiment_id.slice(0, 8)}</a>}
                 {it.ground_truth_label && (
                   <div className="mt-1 text-[11px] text-[#A7B1BA]">

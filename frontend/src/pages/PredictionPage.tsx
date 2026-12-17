@@ -63,12 +63,12 @@ export function PredictionPage() {
       {err && <ErrorAlert message={err} />}
 
       <div className="flex flex-wrap gap-3">
-        <label>Model version <select className="bg-slate-950 p-2" value={modelId}
+        <label className="text-xs text-[#9FB0BF]">Model version <select className="rs-select ml-1" value={modelId}
           onChange={(e) => { setSelection(e.target.value); setFeatures({}); setResult(null); }}>
           <option value="">Select a model version</option>
           {tabular?.map((model) => <option key={model.id} value={model.id}>{model.name} v{model.version} ({model.status})</option>)}
         </select></label>
-        <label>Mode <select className="bg-slate-950 p-2" value={mode} onChange={(e) => setMode(e.target.value)}>
+        <label className="text-xs text-[#9FB0BF]">Mode <select className="rs-select ml-1" value={mode} onChange={(e) => setMode(e.target.value)}>
           <option value="single">Single Prediction</option><option value="batch">Batch CSV Prediction</option>
         </select></label>
       </div>

@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 :root {
-  --rs-bg: #101820;
-  --rs-surface: #172633;
-  --rs-surface-elevated: #1D3040;
-  --rs-border: #253A4D;
+  --rs-bg: #0D151D;
+  --rs-surface: #14222E;
+  --rs-surface-elevated: #1B2D3D;
+  --rs-border: #243A4E;
   --rs-accent: #E04F45;
   --rs-accent-hover: #EA635A;
   --rs-info: #38BDF8;
@@ -12,7 +12,7 @@
   --rs-warning: #F59E0B;
   --rs-danger: #EF4444;
   --rs-text: #F2F4F5;
-  --rs-text-muted: #A7B1BA;
+  --rs-text-muted: #9FB0BF;
 }
 
 @layer base {
@@ -32,13 +32,14 @@
 .rs-card {
   background-color: var(--rs-surface);
   border: 1px solid var(--rs-border);
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 .rs-card-elevated {
   background-color: var(--rs-surface-elevated);
   border: 1px solid var(--rs-border);
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
 }
 
 .rs-input,
@@ -50,12 +51,13 @@
   font-size: 0.75rem;
   line-height: 1.25rem;
   padding: 0.5rem 0.75rem;
-  transition: border-color 150ms ease;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .rs-input:focus,
 .rs-select:focus {
   border-color: var(--rs-info);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
   outline: none;
 }
 
@@ -72,7 +74,7 @@
 }
 
 .rs-btn-secondary {
-  background-color: transparent;
+  background-color: rgba(27, 45, 61, 0.45);
   border: 1px solid var(--rs-border);
   color: var(--rs-text);
   border-radius: 0.5rem;
@@ -82,13 +84,13 @@
 
 .rs-btn-secondary:hover:not(:disabled) {
   background-color: var(--rs-surface-elevated);
-  border-color: var(--rs-accent);
+  border-color: var(--rs-info);
 }
 
 .rs-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--rs-border);
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
   background-color: var(--rs-surface);
 }
 
@@ -107,12 +109,17 @@
   letter-spacing: 0.04em;
   padding: 0.65rem 0.85rem;
   border-bottom: 1px solid var(--rs-border);
+  white-space: nowrap;
 }
 
 .rs-table td {
   padding: 0.65rem 0.85rem;
-  border-bottom: 1px solid rgba(37, 58, 77, 0.55);
+  border-bottom: 1px solid rgba(36, 58, 78, 0.55);
   color: var(--rs-text);
+}
+
+.rs-table tbody tr:hover {
+  background-color: rgba(27, 45, 61, 0.35);
 }
 
 .rs-table tr:last-child td {

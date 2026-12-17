@@ -65,13 +65,13 @@ export function ExplainabilityPage() {
 
       <nav aria-label="SHAP views" className="flex gap-3">{["global", "local", "batch"].map((item) =>
         <button key={item} className="rs-btn-primary px-3 py-1 capitalize" aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}</nav>
-      {tab !== "local" && <label>Model version <select className="bg-slate-950 p-2" value={modelId} onChange={(e) => setModelId(e.target.value)}>
+      {tab !== "local" && <label className="text-xs text-[#9FB0BF]">Model version <select className="rs-select ml-1" value={modelId} onChange={(e) => setModelId(e.target.value)}>
         <option value="">Use active model type</option>
         {tabular.map((model) => <option value={model.id} key={model.id}>{model.name} v{model.version} · {model.status}</option>)}
       </select></label>}
       {tab === "batch" && user?.role !== "VIEWER" && <BatchPrediction modelId={modelId || tabular.find((model) => model.model_type === modelType && model.status === "ACTIVE")?.id || ""} />}
       {tab === "local" && <section className="rs-card space-y-3 p-4">
-        <label>Saved prediction <select className="bg-slate-950 p-2" value={predictionId} onChange={(e) => setPredictionId(e.target.value)}>
+        <label className="text-xs text-[#9FB0BF]">Saved prediction <select className="rs-select ml-1" value={predictionId} onChange={(e) => setPredictionId(e.target.value)}>
           <option value="">Select a prediction</option>{previous?.map((row) => <option key={row.id} value={row.id}>{row.model_name} · {row.predicted_class} · {row.id.slice(0, 8)}</option>)}
         </select></label>
         {savedError && <ErrorAlert message={savedError.message} />}
@@ -83,7 +83,7 @@ export function ExplainabilityPage() {
       {tab === "global" && data && Object.entries(data.class_importance).map(([label, features]) =>
         <details className="rs-card p-3" key={label}><summary>{label} importance · {data.output_space}</summary>
           {features.map((feature) => <p key={feature.feature}>{feature.feature} · mean |SHAP| {feature.mean_abs_shap.toFixed(5)}
-            <span className="ml-2 text-slate-400">Range {Math.min(...feature.signed_samples).toFixed(5)} to {Math.max(...feature.signed_samples).toFixed(5)}</span></p>)}
+            <span className="ml-2 text-[#9FB0BF]">Range {Math.min(...feature.signed_samples).toFixed(5)} to {Math.max(...feature.signed_samples).toFixed(5)}</span></p>)}
         </details>)}
       {tab === "global" && (user?.role === "VIEWER" ? (
         <ErrorAlert message="VIEWER accounts cannot trigger live SHAP computations. Sign in as ANALYST or ADMIN." />

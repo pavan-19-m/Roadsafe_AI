@@ -87,12 +87,12 @@ export function DamageSeverity() {
       </form>
       {upload && <p>Validated · {Object.entries(upload.counts).map(([split, counts]) =>
         `${split} (${Object.entries(counts).map(([label, count]) => `${label} ${count}`).join(", ")})`).join(" · ")}</p>}
-      <label>Epochs <input className="w-16 bg-slate-950" type="number" min={1} max={30} value={epochs}
+      <label className="text-xs text-[#9FB0BF]">Epochs <input className="rs-input ml-1 w-16" type="number" min={1} max={30} value={epochs}
         placeholder="Default" onChange={(e) => setEpochs(e.target.value)} /></label>
       <div className="flex flex-wrap gap-3">
-        <label>Batch size <input className="w-16 bg-slate-950" type="number" min={1} max={32} value={batchSize} onChange={(e) => setBatchSize(e.target.value)} /></label>
-        <label>Learning rate <input className="w-24 bg-slate-950" type="number" min={0.000001} max={0.01} step="any" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
-        <label>Patience <input className="w-16 bg-slate-950" type="number" min={1} max={15} value={patience} onChange={(e) => setPatience(e.target.value)} /></label>
+        <label className="text-xs text-[#9FB0BF]">Batch size <input className="rs-input ml-1 w-16" type="number" min={1} max={32} value={batchSize} onChange={(e) => setBatchSize(e.target.value)} /></label>
+        <label className="text-xs text-[#9FB0BF]">Learning rate <input className="rs-input ml-1 w-24" type="number" min={0.000001} max={0.01} step="any" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+        <label className="text-xs text-[#9FB0BF]">Patience <input className="rs-input ml-1 w-16" type="number" min={1} max={15} value={patience} onChange={(e) => setPatience(e.target.value)} /></label>
         <label><input type="checkbox" checked={fineTune} onChange={(e) => setFineTune(e.target.checked)} /> Fine-tune final backbone block</label>
       </div>
       {jobs?.filter((job) => job.model_type === "vehicle_damage_resnet18").map((job) => <div key={job.id} className="flex flex-wrap gap-2">

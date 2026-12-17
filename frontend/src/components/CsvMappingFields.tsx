@@ -49,29 +49,77 @@ export function CsvMappingFields({ file, modelFeatures = [] }: { file?: File | n
     return () => { current = false; };
   }, [file]);
 
-  return <details className="space-y-2" open={columns.length > 0 ? true : undefined}>
-    <summary>CSV mapping</summary>
-    {error && <p role="alert">{error}</p>}
-    <label className="block">Injury target column {columns.length ? <select name="target" className="bg-slate-950 p-2" value={target} onChange={(e) => setTarget(e.target.value)}>
-      <option value="">No explicit target</option>{columns.map(({ name }) => <option key={name}>{name}</option>)}
-    </select> : <input name="target" value={target} onChange={(e) => setTarget(e.target.value)} className="bg-slate-950 p-2" />}</label>
-    {columns.filter(({ name }) => name !== target).map(({ name }) => <div className="flex flex-wrap gap-2" key={name}>
-      <label>{name} → <input name={`alias:${name}`} list="roadsafe-features" defaultValue={aliases[normalize(name)] || ""}
-        className="bg-slate-950 p-1" placeholder="Keep original name" /></label>
-      <label>Unit factor <input className="w-28 bg-slate-950 p-1" type="number" step="any" min="0.00000001" name={`scale:${name}`} placeholder="1" /></label>
-    </div>)}
-    <datalist id="roadsafe-features">{[...new Set([...canonical, ...modelFeatures])].map((name) => <option key={name} value={name} />)}</datalist>
-    {target && <>
-      {columns.find(({ name }) => name === target)?.values.map((value) => <label className="mr-2 inline-block" key={`${target}:${value}`}>{value} →
-        <select name={`label:${value}`} className="bg-slate-950 p-1"><option value="">Use documented label</option>
-          {["Minor", "Serious", "Fatal"].map((label) => <option key={label}>{label}</option>)}</select>
-      </label>)}
-      <label className="block"><input type="checkbox" name="injury-semantics" required /> Confirm compatible Minor, Serious and Fatal injury definitions and review column names and units.</label>
-    </>}
-    <details><summary>Expert mapping overrides</summary>
-      {([["aliases", "Column aliases"], ["categories", "Category aliases"], ["scales", "Unit multipliers"], ["labels", "Label aliases"]] as const)
-        .map(([field, label]) => <label className="block" key={field}>{label}
-          <textarea name={field} className="w-full bg-slate-950 p-2" placeholder="{}" /></label>)}
+  return (
+    <details className="rounded-lg border border-[#243A4E] bg-[#0D151D] p-3 text-xs text-[#F2F4F5]" open={columns.length > 0 ? true : undefined}>
+      <summary className="cursor-pointer font-medium text-[#9FB0BF] hover:text-[#F2F4F5]">
+        Schema &amp; Target Column Mapping
+      </summary>
+      <div className="mt-3 space-y-3">
+        {error && <p role="alert" className="text-[#E04F45]">{error}</p>}
+        <label className="block text-[#9FB0BF]">
+          Injury target column{" "}
+          {columns.length ? (
+            <select name="target" className="rs-select ml-2" value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">No explicit target</option>
+              {columns.map(({ name }) => <option key={name}>{name}</option>)}
+            </select>
+          ) : (
+            <input name="target" value={target} onChange={(e) => setTarget(e.target.value)} className="rs-input ml-2" />
+          )}
+        </label>
+        {columns.filter(({ name }) => name !== target).map(({ name }) => (
+          <div className="flex flex-wrap items-center gap-2" key={name}>
+            <label className="text-[#9FB0BF]">
+              {name} &rarr;{" "}
+              <input
+                name={`alias:${name}`}
+                list="roadsafe-features"
+                defaultValue={aliases[normalize(name)] || ""}
+                className="rs-input ml-1"
+                placeholder="Keep original name"
+              />
+            </label>
+            <label className="text-[#9FB0BF]">
+              Unit factor{" "}
+              <input className="rs-input ml-1 w-24" type="number" step="any" min="0.00000001" name={`scale:${name}`} placeholder="1" />
+            </label>
+          </div>
+        ))}
+        <datalist id="roadsafe-features">
+          {[...new Set([...canonical, ...modelFeatures])].map((name) => <option key={name} value={name} />)}
+        </datalist>
+        {target && (
+          <div className="space-y-2 border-t border-[#243A4E] pt-2">
+            <div className="flex flex-wrap gap-2">
+              {columns.find(({ name }) => name === target)?.values.map((value) => (
+                <label className="inline-flex items-center gap-1 text-[#9FB0BF]" key={`${target}:${value}`}>
+                  {value} &rarr;
+                  <select name={`label:${value}`} className="rs-select">
+                    <option value="">Use documented label</option>
+                    {["Minor", "Serious", "Fatal"].map((label) => <option key={label}>{label}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <label className="flex items-start gap-2 text-[#F2F4F5]">
+              <input type="checkbox" name="injury-semantics" required className="mt-0.5" />
+              <span>Confirm compatible Minor, Serious and Fatal injury definitions and review column names and units.</span>
+            </label>
+          </div>
+        )}
+        <details className="pt-1">
+          <summary className="cursor-pointer text-[11px] text-[#9FB0BF]">Expert mapping overrides (JSON)</summary>
+          <div className="mt-2 space-y-2">
+            {([["aliases", "Column aliases"], ["categories", "Category aliases"], ["scales", "Unit multipliers"], ["labels", "Label aliases"]] as const)
+              .map(([field, label]) => (
+                <label className="block text-[#9FB0BF]" key={field}>
+                  {label}
+                  <textarea name={field} className="rs-input mt-1 w-full font-mono" placeholder="{}" />
+                </label>
+              ))}
+          </div>
+        </details>
+      </div>
     </details>
-  </details>;
+  );
 }

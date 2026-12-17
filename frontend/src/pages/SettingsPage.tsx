@@ -61,11 +61,11 @@ export function SettingsPage() {
         <h2>Experiment Defaults</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           {controls.map(([field, label, min, max, step]) => <label className="text-sm" key={field}>{label}
-            <input className="block w-full bg-slate-950 p-2" name={field} type="number" min={min} max={max}
+            <input className="rs-input block w-full" name={field} type="number" min={min} max={max}
               step={step} required defaultValue={profile.settings[field]} />
           </label>)}
           <label className="text-sm">HAKA/KAN class weights
-            <select name="imbalance" className="block w-full bg-slate-950 p-2" defaultValue={profile.settings.imbalance}>
+            <select name="imbalance" className="rs-select block w-full" defaultValue={profile.settings.imbalance}>
               <option value="weighted">Weighted cross-entropy</option><option value="unweighted">Unweighted cross-entropy</option>
             </select>
           </label>
