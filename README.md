@@ -59,12 +59,27 @@ Frontend dev server: `http://127.0.0.1:5173` (proxies `/api` to `http://127.0.0.
 ## Verification Commands
 
 ```bash
-# Backend isolated regression suite
-pytest tests/test_v2_backend.py -v
+# Backend isolated regression & Report Studio suites
+pytest tests/test_v2_backend.py tests/test_report_studio.py -v
+
+# Full-stack integration, v2 model inference, and XAI validation (disposable copy)
+pytest tests/test_phase5_integration.py -v
+
+# Opt-in upgrade suite (against a disposable copy of data/roadsafe_v2.db & storage_objects/)
+# Set ROADSAFE_UPGRADE_TEST=1, DATABASE_URL, LOCAL_STORAGE_DIR, USE_CELERY_BROKER=false
+pytest tests/test_upgrade.py -v
 
 # Frontend typecheck, unit tests, and production build
 cd frontend && npm run lint && npm test && npm run build
 ```
+
+---
+
+## Troubleshooting & Security Notes
+
+- **Production Secrets:** When `APP_ENV` is not `development` or `test`, `SECRET_KEY` must be set to a random >=32-character string and `DEBUG` must be `false`.
+- **Docker Stack:** Run `docker compose up --build -d` and `docker compose exec backend alembic upgrade head` on a Docker-enabled host to validate PostgreSQL 16, Redis 7, MinIO, and Celery.
+- **IEEE Research Manuscript:** Located in `research/ieee-paper/` (`manuscript/main.tex` and `manuscript/main.docx`). Not exposed on the website.
 
 ---
 

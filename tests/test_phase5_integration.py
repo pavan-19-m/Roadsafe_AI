@@ -42,6 +42,7 @@ from backend.app.security.auth import hash_password  # noqa: E402
 from backend.app.services.model_service import (  # noqa: E402
     load_registered_model_and_preprocessor,
     prepare_prediction_input,
+    resolve_model_record,
 )
 from backend.app.services.shap_reasoning_service import build_shap_reasoning_report  # noqa: E402
 from backend.app.services.structured_report_service import build_structured_image_report  # noqa: E402
@@ -128,18 +129,22 @@ def test_stage_c_all_preserved_models_inference_and_error_handling():
         "is_peak_hour": 1,
     }
     tabular_results = {}
-    for mtype in ("haka", "standalone_kan", "logistic_regression", "gradient_boosting"):
-        recs = by_type[mtype]
-        rec = next((r for r in recs if r.status == "ACTIVE"), recs[0])
-        t0 = time.perf_counter()
-        model, bundle = load_registered_model_and_preprocessor(rec)
-        df_in = prepare_prediction_input(sample_row, bundle)[0]
-        X = bundle["preprocessor"].transform(df_in).astype(np.float32)
-        probs = model.predict_proba(X)
-        ms = (time.perf_counter() - t0) * 1000.0
-        assert probs.shape == (1, 3)
-        assert abs(float(probs.sum()) - 1.0) < 1e-4
-        tabular_results[mtype] = {"version": rec.version, "ms": round(ms, 2), "probs": probs[0].round(4).tolist()}
+    db = SessionLocal()
+    try:
+        for mtype in ("haka", "standalone_kan", "logistic_regression", "gradient_boosting"):
+            rec = resolve_model_record(db, model_type=mtype)
+            assert rec.version == 2, f"Expected v2 for {mtype}, got v{rec.version}"
+            t0 = time.perf_counter()
+            model, bundle = load_registered_model_and_preprocessor(rec)
+            df_in = prepare_prediction_input(sample_row, bundle)[0]
+            X = bundle["preprocessor"].transform(df_in).astype(np.float32)
+            probs = model.predict_proba(X)
+            ms = (time.perf_counter() - t0) * 1000.0
+            assert probs.shape == (1, 3)
+            assert abs(float(probs.sum()) - 1.0) < 1e-4
+            tabular_results[mtype] = {"version": rec.version, "ms": round(ms, 2), "probs": probs[0].round(4).tolist()}
+    finally:
+        db.close()
 
     # 2. Vision models (Accident Scene CNN, Road Hazard CNN, Vehicle Damage ResNet18, Faster R-CNN)
     img_bytes = _make_png_bytes(160, 160)
