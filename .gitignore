@@ -1,0 +1,63 @@
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Databases & SQLite sidecars
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+data/*.db
+data/*.db-journal
+
+# Node modules, build outputs & frontend dev cache
+frontend/node_modules/
+frontend/dist/
+node_modules/
+.parcel-cache/
+.npm/
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs, test artifacts & coverage
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets, credentials & private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Local runtime object storage & user uploads
+storage_objects/
