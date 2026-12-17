@@ -1,0 +1,188 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{hyperref}
+
+\begin{document}
+
+\title{RoadSafe AI Next: A Provenance-Aware Multimodal Platform for Accident Severity Prediction, Computer Vision, and Grounded Explainable AI}
+
+\author{
+\IEEEauthorblockN{RoadSafe AI Research Team}
+\IEEEauthorblockA{RoadSafe AI Next Project\\
+Repository Research Manuscript (Phase 3)}
+}
+
+\maketitle
+
+\begin{abstract}
+Road traffic accidents remain a leading cause of preventable fatalities and severe injuries worldwide, yet practical deployment of machine learning for road safety requires both multimodal risk analysis and transparent, leak-free explainability. This paper presents \textbf{RoadSafe AI Next}, an end-to-end multimodal road safety analytics, severity prediction, computer vision, and explainable artificial intelligence (XAI) platform. For tabular crash severity prediction (Minor, Serious, Fatal), we evaluate \textbf{HAKA} (Hybrid Autoencoder, Latent Feature Attention, and Kolmogorov-Arnold Network), alongside Standalone KAN, balanced Logistic Regression, and HistGradientBoostingClassifier under strict train-only preprocessing and post-outcome leakage removal. On the real-world Addis Ababa Road Traffic Accident dataset (12,316 records; held-out test $N=1,848$), HistGradientBoosting achieves the highest Macro-F1 ($0.3849$), Standalone KAN achieves the highest accuracy ($83.06\%$, Macro-F1 $0.3616$), and HAKA achieves $82.47\%$ accuracy (Macro-F1 $0.3556$), outperforming Logistic Regression ($48.86\%$ accuracy, Macro-F1 $0.3172$). For visual scene understanding, RoadSafe AI Next integrates three specialized convolutional architectures---Accident Scene ResNet18 ($84.00\%$ test accuracy, $N=25$), Road Hazard CNN ($88.24\%$ test accuracy, $N=17$), and Vehicle Damage ResNet18 ($67.34\%$ validation accuracy, $N=248$)---coupled with COCO-pretrained Faster R-CNN object detection. To ensure auditability, tabular predictions are explained via probability-space SHAP with an additivity residual bound of $\le 10^{-4}$, visual predictions are localized via Grad-CAM, synthetic datasets are strictly separated from real-world records, and an automated Report Generation Studio compiles verifiable PDF, DOCX, Markdown, and CSV dossiers.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Road Traffic Accident Severity, Kolmogorov-Arnold Networks (KAN), Autoencoder, Latent Feature Attention, Explainable AI (XAI), SHAP, Grad-CAM, ResNet18, Faster R-CNN, Dataset Provenance.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Road traffic crashes impose severe human and economic costs, particularly in rapidly urbanizing regions where heterogeneous traffic mixes, road surface defects, and variable lighting complicate risk assessment. While machine learning (ML) models can identify high-risk crash patterns from structured police reports and roadside imagery, real-world adoption is frequently hindered by four recurring engineering gaps: (1) post-accident feature leakage (such as including casualty counts or post-hoc cause labels in pre-crash severity models), (2) severe class imbalance where fatal crashes represent a small fraction of records, (3) opaque black-box predictions lacking verifiable attributions, and (4) conflation of synthetic benchmark data with real-world epidemiological data.
+
+RoadSafe AI Next addresses these challenges through a unified, auditable platform combining tabular severity modeling, multi-task computer vision, and grounded explainable AI (XAI). On the tabular side, we investigate \textbf{HAKA}---a hybrid neural architecture coupling an Autoencoder bottleneck, Latent Feature Attention, and B-spline Kolmogorov-Arnold Network (KAN) layers---alongside Standalone KAN, Logistic Regression, and HistGradientBoostingClassifier. On the vision side, we integrate Accident Scene ResNet18, Road Hazard CNN, Vehicle Damage ResNet18, and Faster R-CNN object detection with Grad-CAM localization. Crucially, the platform enforces strict dataset provenance tracking (\texttt{REAL} vs.\ \texttt{SYNTHETIC}), train-only preprocessing, SHAP additivity verification ($\le 10^{-4}$), and automated multi-format reporting.
+
+\section{Literature Review}
+Classical road traffic accident severity studies rely on statistical regression---such as ordinal logistic regression on Addis Ababa crash records~\cite{bekelcho2023addis}---and tree-based ensembles~\cite{wubineh2024addis}. While gradient-boosted decision trees remain strong tabular baselines, deep tabular architectures such as TabNet~\cite{arik2021tabnet} introduced attention-based feature selection, and Attention mechanisms~\cite{vaswani2017attention} enabled learned pairwise feature interactions.
+
+Recently, Kolmogorov-Arnold Networks (KANs)~\cite{liu2024kan} replaced fixed linear weights and element-wise activations with learnable univariate B-spline functions on edges, offering smooth functional approximation on structured data. In computer vision for road safety, Residual Networks~\cite{he2016resnet} and region-based detectors such as Faster R-CNN~\cite{ren2015fasterrcnn} underpin scene classification, vehicle damage assessment, and vision-based pothole detection~\cite{safyari2024pothole}. To interpret these models, SHAP~\cite{lundberg2017shap} provides game-theoretic additive feature attributions for tabular inputs, while Grad-CAM~\cite{selvaraju2017gradcam} produces spatial class-activation heatmaps for convolutional layers. RoadSafe AI Next unifies these advances into a single leakage-guarded, provenance-aware system.
+
+\section{Problem Statement and Objectives}
+Given a pre-crash structured record $x \in \mathbb{R}^{D_0}$ (temporal, road geometry, weather, lighting, and vehicle count attributes) and/or a roadside or vehicle image $I \in \mathbb{R}^{H \times W \times 3}$, the objective is to predict accident severity $y \in \{\text{Minor}, \text{Serious}, \text{Fatal}\}$, scene/hazard/damage categories, and verifiable explanations without leaking post-outcome variables. Specific objectives are:
+\begin{enumerate}
+    \item \textbf{Leakage-Free Tabular Pipeline:} Strip post-outcome columns (e.g., \texttt{Number\_of\_casualties}, \texttt{Casualty\_severity}, \texttt{Cause\_of\_accident}) and fit imputation, scaling, and encoding strictly on the training split.
+    \item \textbf{Balanced Benchmark Suite:} Evaluate HAKA, Standalone KAN, Logistic Regression, and HistGradientBoostingClassifier using Macro-F1 alongside Accuracy and Weighted-F1 to expose minority-class behavior.
+    \item \textbf{Multimodal Vision and Localization:} Preserve Accident Scene ResNet18, Road Hazard CNN, Vehicle Damage ResNet18, and Faster R-CNN with Grad-CAM visual grounding.
+    \item \textbf{Provenance and Reporting Integrity:} Explicitly separate synthetic stress-test datasets from real-world data and automate reproducible PDF, DOCX, Markdown, and CSV reporting.
+\end{enumerate}
+
+\section{Proposed Methodology}
+\subsection{Preprocessing and Leakage Control}
+Raw tabular records undergo deterministic schema normalization and explicit removal of post-outcome leakage columns. Cyclical temporal features ($\sin(2\pi h/24)$, $\cos(2\pi h/24)$), night/weekend indicators, and multi-vehicle flags are derived prior to a stratified 70\%/15\%/15\% train/validation/test split (or \texttt{StratifiedGroupKFold} when duplicate feature vectors exist). A \texttt{ColumnTransformer} (\texttt{SimpleImputer}, \texttt{StandardScaler}, \texttt{OneHotEncoder}) is fit exclusively on the training partition.
+
+\subsection{HAKA Architecture}
+As illustrated in Fig.~\ref{fig:haka_arch}, the proposed \textbf{HAKA} (\texttt{HAKAModel}) processes preprocessed features $x \in \mathbb{R}^D$ through three coupled stages:
+\begin{enumerate}
+    \item \textbf{Autoencoder Bottleneck:} An encoder maps $x \to z \in \mathbb{R}^{16}$, while a decoder reconstructs $\hat{x}$ to regularize the latent manifold via MSE reconstruction loss.
+    \item \textbf{Latent Feature Attention:} \texttt{LatentFeatureAttention} computes scaled dot-product attention $A = \text{softmax}(QK^\top / \sqrt{8})$ over latent tokens~\cite{vaswani2017attention}, projects $AV$, and applies a sigmoid gating vector.
+    \item \textbf{B-Spline KAN Classifier:} Two \texttt{KANLinear} layers using Cox-de Boor B-splines ($\text{grid\_size}=5$)~\cite{liu2024kan} with \texttt{LayerNorm} output 3-class severity logits. Training optimizes joint Cross-Entropy and reconstruction loss.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig2_haka_architecture.png}
+\caption{Proposed HAKA architecture combining an Autoencoder bottleneck, Latent Feature Attention, and two B-spline \texttt{KANLinear} layers.}
+\label{fig:haka_arch}
+\end{figure}
+
+\subsection{Baselines and Vision Models}
+Tabular peers comprise \texttt{StandaloneKAN}, balanced \texttt{LogisticRegression}, and \texttt{HistGradientBoostingClassifier} (Random Forest is excluded from the required suite). Vision models comprise \texttt{AccidentSceneCNN} (ResNet18~\cite{he2016resnet}, \texttt{layer4[-1]}), \texttt{RoadHazardCNN} (4-layer Conv2d+BN+GAP, \texttt{conv4}), \texttt{vehicle\_damage\_resnet18} (3-class ResNet18), and COCO-pretrained \texttt{FasterRCNN-ResNet50-FPN-V2}~\cite{ren2015fasterrcnn} (score threshold $0.55$, IoU deduplication $0.45$).
+
+\section{System Architecture}
+RoadSafe AI Next (Fig.~\ref{fig:sys_arch}) is implemented as a modular client-server platform:
+\begin{itemize}
+    \item \textbf{API and Security Layer:} FastAPI (\texttt{/api/v1}) with Argon2id password hashing, HS256 JWT + rotating SHA-256 refresh tokens, double-submit CSRF protection, RBAC (\texttt{ADMIN}, \texttt{ANALYST}, \texttt{VIEWER}), sliding-window rate limiting, and magic-byte/ZIP-traversal upload validation.
+    \item \textbf{Persistence and Storage:} SQLAlchemy 2.x with Alembic (\texttt{0001\_baseline}, 12 core tables) supporting SQLite and PostgreSQL 16, paired with a unified \texttt{StorageBackend} for local filesystem and S3/MinIO.
+    \item \textbf{Automatic Report Generation Studio:} Collects persisted datasets, models, predictions, SHAP attributions, Grad-CAM overlays, and training histories into a canonical Report IR and exports styled PDF, DOCX, Markdown, and CSV dossiers.
+    \item \textbf{Frontend and 3D Visualization:} React 19, TypeScript, Tailwind CSS v4, Recharts, and React Three Fiber / Three.js.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig1_system_architecture.png}
+\caption{RoadSafe AI Next end-to-end multimodal architecture.}
+\label{fig:sys_arch}
+\end{figure}
+
+\section{Experimental Setup}
+All experiments preserve strict provenance separation:
+\begin{enumerate}
+    \item \textbf{Real-World Tabular Benchmark (Addis Ababa RTA):} \texttt{rta\_dataset\_raw.csv} contains 12,316 records (32 columns) from Addis Ababa, Ethiopia, with severe class imbalance: Minor $84.56\%$, Serious $14.15\%$, Fatal $1.28\%$. Records are split 70/15/15 stratified (Train 8,620 / Val 1,848 / Test 1,848, $\text{seed}=42$).
+    \item \textbf{Synthetic Tabular Stress-Tests (Pipeline Verification Only):} \texttt{indian\_roads\_dataset\_utf8.csv} (20,000 rows; test $N=3,000$, max MI $=0.0106$) and \texttt{Bengaluru\_SYNTHETIC\_Training\_01..08.csv} (4,000 rows; test $N=600$) are flagged \texttt{is\_synthetic = 1} and never used for real-world claims.
+    \item \textbf{Computer Vision Datasets:} Accident Scene Images (120 images: 84 Train / 11 Val / 25 Test); Road Surface Images (112 images: 78 Train / 17 Val / 17 Test; external license undocumented, quarantined); Vehicle Damage Images (1,620 images: 1,372 Train / 248 Validation; external license undocumented, quarantined).
+\end{enumerate}
+
+\section{Results and Discussion}
+\subsection{Real-World Addis Ababa RTA Benchmark ($N_{\text{test}} = 1,848$)}
+As shown in Table~\ref{tab:addis} and Fig.~\ref{fig:addis_bench}, \textbf{HistGradientBoostingClassifier} achieved the highest \textbf{Macro-F1 ($0.3849$)} and \textbf{Macro-Recall ($0.5080$)}, benefiting from balanced splits on \texttt{Serious} ($0.4198$) and \texttt{Fatal} ($0.4348$). \textbf{Standalone KAN} achieved the highest \textbf{Accuracy ($0.8306$)} and \textbf{Weighted-F1 ($0.7920$)}, while \textbf{Proposed HAKA} achieved \textbf{Accuracy $0.8247$} and \textbf{Macro-F1 $0.3556$}, outperforming balanced \textbf{Logistic Regression} (Accuracy $0.4886$, Macro-F1 $0.3172$).
+
+\begin{table}[t]
+\centering
+\caption{Addis Ababa RTA Tabular Benchmark (Real Dataset, $N_{\text{test}} = 1,848$)}
+\label{tab:addis}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Acc.} & \textbf{Macro-F1} & \textbf{W-F1} & \textbf{Macro-R} \\
+\midrule
+HistGradientBoosting & 0.6310 & \textbf{0.3849} & 0.6878 & \textbf{0.5080} \\
+Standalone KAN & \textbf{0.8306} & 0.3616 & \textbf{0.7920} & 0.3602 \\
+Proposed HAKA & 0.8247 & 0.3556 & 0.7823 & 0.3594 \\
+Logistic Regression & 0.4886 & 0.3172 & 0.5822 & 0.4587 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig3_addis_ababa_benchmark.png}
+\caption{Addis Ababa RTA tabular benchmark ($N_{\text{test}} = 1,848$).}
+\label{fig:addis_bench}
+\end{figure}
+
+\subsection{Synthetic Sanity Checks and Vision Evaluation}
+On synthetic datasets (Table~\ref{tab:synth}), HAKA v2 achieved $0.5417$ accuracy ($0.2586$ Macro-F1) on 3,000 uniform test rows, while HAKA v3 achieved $0.5067$ accuracy ($0.4243$ Macro-F1, Brier $0.5926$, ECE $0.0281$) vs.\ Majority Baseline ($0.2222$ Macro-F1) on 600 Bengaluru synthetic rows. For computer vision (Table~\ref{tab:vision}, Fig.~\ref{fig:vision_bench}), Accident Scene ResNet18 achieved $84.00\%$ test accuracy ($N=25$), Road Hazard CNN achieved $88.24\%$ test accuracy ($N=17$), and Vehicle Damage ResNet18 achieved $67.34\%$ validation accuracy ($N=248$).
+
+\begin{table}[t]
+\centering
+\caption{Synthetic Tabular Benchmarks (Pipeline Verification Only)}
+\label{tab:synth}
+\begin{tabular}{llccc}
+\toprule
+\textbf{Model} & \textbf{Dataset (Synthetic)} & \textbf{N} & \textbf{Acc.} & \textbf{Macro-F1} \\
+\midrule
+HAKA v2 & Synthetic Indian (20k) & 3,000 & 0.5417 & 0.2586 \\
+HAKA v3 & Synthetic Bengaluru (4k) & 600 & 0.5067 & 0.4243 \\
+Majority & Synthetic Bengaluru (4k) & 600 & 0.5000 & 0.2222 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Computer Vision Evaluation and Validation Metrics}
+\label{tab:vision}
+\begin{tabular}{llccc}
+\toprule
+\textbf{Model} & \textbf{Split} & \textbf{Acc.} & \textbf{Macro-F1} & \textbf{W-F1} \\
+\midrule
+Accident Scene ResNet18 & Test ($N=25$) & 0.8400 & 0.8377 & 0.8369 \\
+Road Hazard CNN & Test ($N=17$) & 0.8824 & 0.8786 & 0.8798 \\
+Vehicle Damage ResNet18 & Val ($N=248$) & 0.6734 & 0.6736 & 0.6764 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig4_vision_benchmarks.png}
+\caption{Computer vision accuracy and Macro-F1 across verified evaluation/validation splits.}
+\label{fig:vision_bench}
+\end{figure}
+
+\section{Explainability Analysis}
+Tabular explanations use \texttt{LinearExplainer} (LR), \texttt{TreeExplainer} (HistGBM), and probability-space \texttt{KernelExplainer} (KAN/HAKA)~\cite{lundberg2017shap}, grouping one-hot and cyclical features back to raw inputs and enforcing an additivity residual bound:
+\begin{equation}
+\left|\sum_{j} \phi_j(x) + \mathbb{E}[f(X)] - f(x)\right| \le 10^{-4}.
+\end{equation}
+Visual explanations compute Grad-CAM~\cite{selvaraju2017gradcam} heatmaps on \texttt{layer4[-1]} (ResNet18) and \texttt{conv4} (\texttt{RoadHazardCNN}). Both modalities feed structured reasoning reports that explicitly avoid causal claims and mark unsupported forensic attributes as \texttt{UNABLE}.
+
+\section{Limitations}
+\begin{enumerate}
+    \item \textbf{Extreme Minority-Class Sparsity:} With only $1.28\%$ \texttt{Fatal} samples in Addis Ababa RTA ($N_{\text{test}}=23$), Macro-F1 remains modest ($0.3172$--$0.3849$) across all four tabular families.
+    \item \textbf{Synthetic vs.\ Real Geographic Gap:} No real-world Indian road accident dataset is currently verified in the repository; synthetic datasets cannot support epidemiological claims about Indian roads.
+    \item \textbf{Small Vision Splits and Quarantined Sources:} Accident Scene ($N_{\text{test}}=25$) and Road Hazard ($N_{\text{test}}=17$) test sets are small; Road Hazard and Vehicle Damage archives lack documented external licenses and remain quarantined.
+    \item \textbf{Checkpoint Availability:} Addis Ababa metrics are documented from prior evaluation, whereas the bundled portable runtime stores checkpoints trained on the synthetic datasets.
+\end{enumerate}
+
+\section{Conclusion and Future Work}
+RoadSafe AI Next delivers a provenance-aware multimodal platform uniting HAKA, Standalone KAN, Logistic Regression, and HistGradientBoosting with ResNet18, RoadHazardCNN, Faster R-CNN, SHAP, Grad-CAM, and an automated Report Generation Studio. Future work includes acquiring licensed multi-region real-world datasets, cost-sensitive calibration for rare fatal crashes, and interactive 3D investigation telemetry.
+
+\appendices
+\section{Reproducibility Metadata}
+HAKA v3 records \texttt{stratified\_70\_15\_15}, \texttt{random\_seed=42}, and SHA-256 hashes of train/val/test row indexes (2,800 / 600 / 600 rows, 38 preprocessed features). All 21 checkpoints in \texttt{saved\_models/}, \texttt{bundled\_runtime/}, and \texttt{storage\_objects/} remain unmodified.
+
+\bibliographystyle{IEEEtran}
+\bibliography{../references/references}
+
+\end{document}
