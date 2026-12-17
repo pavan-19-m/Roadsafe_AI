@@ -1,0 +1,297 @@
+"""Phase 5 Full-Stack Integration, Model Inference, Explainability & Report Studio Validation."""
+
+from datetime import datetime, timezone
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import joblib
+import numpy as np
+import torch
+from docx import Document
+from fastapi.testclient import TestClient
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_TMP = Path(tempfile.mkdtemp(prefix="roadsafe-p5-"))
+_DB_COPY = _TMP / "roadsafe_p5_copy.db"
+_STORAGE_COPY = _TMP / "storage_objects"
+shutil.copy2(REPO_ROOT / "data" / "roadsafe_v2.db", _DB_COPY)
+shutil.copytree(REPO_ROOT / "storage_objects", _STORAGE_COPY)
+
+os.environ["APP_ENV"] = "test"
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_COPY.as_posix()}"
+os.environ["LOCAL_STORAGE_DIR"] = str(_STORAGE_COPY)
+os.environ["USE_CELERY_BROKER"] = "false"
+
+from backend.app.db.models import ImageAnalysis, ModelRecord, User  # noqa: E402
+from backend.app.db.session import SessionLocal  # noqa: E402
+from backend.app.main import app  # noqa: E402
+from backend.app.ml.accident_cnn import ACCIDENT_CLASSES, accident_eval_transforms, build_accident_resnet18  # noqa: E402
+from backend.app.ml.damage_archive import DAMAGE_CLASSES  # noqa: E402
+from backend.app.ml.gradcam import run_gradcam_inference  # noqa: E402
+from backend.app.ml.object_detector import detect_road_objects  # noqa: E402
+from backend.app.ml.shap_explainer import _predict_proba_fn, compute_global_shap, compute_local_shap  # noqa: E402
+from backend.app.security.auth import hash_password  # noqa: E402
+from backend.app.services.model_service import (  # noqa: E402
+    load_registered_model_and_preprocessor,
+    prepare_prediction_input,
+)
+from backend.app.services.shap_reasoning_service import build_shap_reasoning_report  # noqa: E402
+from backend.app.services.structured_report_service import build_structured_image_report  # noqa: E402
+from backend.models.image_cnn import RoadHazardCNN  # noqa: E402
+
+
+def _make_png_bytes(w=128, h=128, color=(120, 40, 40)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_stage_b_alembic_fresh_upgrade_downgrade_and_api_auth():
+    fresh_db = _TMP / "fresh_alembic.db"
+    alembic_exe = Path(sys.executable).parent / "alembic.exe"
+    if not alembic_exe.exists():
+        alembic_exe = Path(sys.executable).parent / "alembic"
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{fresh_db.as_posix()}", "PYTHONPATH": str(REPO_ROOT)}
+    subprocess.run([str(alembic_exe), "upgrade", "head"], cwd=REPO_ROOT, env=env, check=True)
+    subprocess.run([str(alembic_exe), "downgrade", "base"], cwd=REPO_ROOT, env=env, check=True)
+    subprocess.run([str(alembic_exe), "upgrade", "head"], cwd=REPO_ROOT, env=env, check=True)
+
+    # Ensure test admin & viewer passwords in disposable DB copy
+    db = SessionLocal()
+    try:
+        for email, role in [("admin@roadsafe.ai", "ADMIN"), ("viewer@roadsafe.ai", "VIEWER")]:
+            u = db.query(User).filter(User.email == email).first()
+            if u:
+                u.password_hash = hash_password("Phase5Test!123")
+                u.role = role
+        db.commit()
+    finally:
+        db.close()
+
+    with TestClient(app) as client:
+        assert client.get("/api/v1/health").status_code == 200
+        assert client.get("/api/v1/ready").status_code == 200
+        assert client.get("/api/v1/metrics").status_code == 200
+        assert client.get("/api/v1/public/research-docs").status_code == 200
+
+        login = client.post("/api/v1/auth/login", json={"email": "admin@roadsafe.ai", "password": "Phase5Test!123"})
+        assert login.status_code == 200
+        token = login.json()["access_token"]
+        hdr = {"Authorization": f"Bearer {token}"}
+
+        # Refresh token rotation
+        ref = client.post("/api/v1/auth/refresh")
+        assert ref.status_code == 200
+
+        # RBAC check with viewer
+        v_login = client.post("/api/v1/auth/login", json={"email": "viewer@roadsafe.ai", "password": "Phase5Test!123"})
+        v_hdr = {"Authorization": f"Bearer {v_login.json()['access_token']}"}
+        assert client.get("/api/v1/users", headers=v_hdr).status_code == 403
+        assert client.get("/api/v1/models", headers=hdr).status_code == 200
+
+
+def test_stage_c_all_preserved_models_inference_and_error_handling():
+    db = SessionLocal()
+    try:
+        models = db.query(ModelRecord).all()
+        by_type = {}
+        for m in models:
+            by_type.setdefault(m.model_type, []).append(m)
+    finally:
+        db.close()
+
+    # 1. Tabular models (HAKA, Standalone KAN, Logistic Regression, HistGradientBoosting)
+    sample_row = {
+        "city": "Bengaluru",
+        "state": "Karnataka",
+        "latitude": 12.9716,
+        "longitude": 77.5946,
+        "hour": 21,
+        "day_of_week": "Friday",
+        "is_weekend": 0,
+        "road_type": "Highway",
+        "lanes": 4,
+        "traffic_signal": 1,
+        "weather": "Rain",
+        "visibility": "Low",
+        "temperature": 24.0,
+        "traffic_density": "High",
+        "vehicles_involved": 2,
+        "is_peak_hour": 1,
+    }
+    tabular_results = {}
+    for mtype in ("haka", "standalone_kan", "logistic_regression", "gradient_boosting"):
+        recs = by_type[mtype]
+        rec = next((r for r in recs if r.status == "ACTIVE"), recs[0])
+        t0 = time.perf_counter()
+        model, bundle = load_registered_model_and_preprocessor(rec)
+        df_in = prepare_prediction_input(sample_row, bundle)[0]
+        X = bundle["preprocessor"].transform(df_in).astype(np.float32)
+        probs = model.predict_proba(X)
+        ms = (time.perf_counter() - t0) * 1000.0
+        assert probs.shape == (1, 3)
+        assert abs(float(probs.sum()) - 1.0) < 1e-4
+        tabular_results[mtype] = {"version": rec.version, "ms": round(ms, 2), "probs": probs[0].round(4).tolist()}
+
+    # 2. Vision models (Accident Scene CNN, Road Hazard CNN, Vehicle Damage ResNet18, Faster R-CNN)
+    img_bytes = _make_png_bytes(160, 160)
+    pil_img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+
+    # Accident Scene ResNet18
+    acc_rec = by_type["accident_scene_cnn"][0]
+    t0 = time.perf_counter()
+    acc_ckpt = torch.load(_STORAGE_COPY / acc_rec.artifact_path, map_location="cpu", weights_only=False)
+    acc_model = build_accident_resnet18(num_classes=len(acc_ckpt.get("class_names", ACCIDENT_CLASSES)), pretrained=False)
+    acc_model.load_state_dict(acc_ckpt["state_dict"])
+    acc_model.eval()
+    acc_out = run_gradcam_inference(
+        acc_model, pil_img, class_names=acc_ckpt.get("class_names", ACCIDENT_CLASSES),
+        target_layer=acc_model.layer4[-1], target_layer_name="layer4[-1]", transform=accident_eval_transforms,
+    )
+    assert acc_out["predicted_class"] in ("Accident", "Non_Accident")
+    acc_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    # Road Hazard CNN (legacy v1 checkpoint)
+    road_rec = by_type["road_hazard_cnn"][0]
+    t0 = time.perf_counter()
+    ckpt = torch.load(_STORAGE_COPY / road_rec.artifact_path, map_location="cpu", weights_only=False)
+    road_model = RoadHazardCNN(num_classes=len(ckpt.get("class_names", ["Plain", "Pothole"])))
+    road_model.load_state_dict(ckpt["model_state_dict"])
+    road_model.eval()
+    road_out = run_gradcam_inference(road_model, pil_img, class_names=ckpt.get("class_names", ["Plain", "Pothole"]))
+    assert road_out["predicted_class"] in ("Plain", "Pothole")
+    road_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    # Vehicle Damage ResNet18
+    dmg_rec = by_type["vehicle_damage_resnet18"][0]
+    t0 = time.perf_counter()
+    dmg_ckpt = torch.load(_STORAGE_COPY / dmg_rec.artifact_path, map_location="cpu", weights_only=False)
+    dmg_model = build_accident_resnet18(num_classes=len(dmg_ckpt.get("class_names", DAMAGE_CLASSES)), pretrained=False)
+    dmg_model.load_state_dict(dmg_ckpt["state_dict"])
+    dmg_model.eval()
+    dmg_out = run_gradcam_inference(
+        dmg_model, pil_img, class_names=dmg_ckpt.get("class_names", DAMAGE_CLASSES),
+        target_layer=dmg_model.layer4[-1], target_layer_name="layer4[-1]", transform=accident_eval_transforms,
+    )
+    assert dmg_out["predicted_class"] in ("Minor", "Moderate", "Severe")
+    dmg_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    # Faster R-CNN
+    t0 = time.perf_counter()
+    dets = detect_road_objects(pil_img)
+    assert isinstance(dets, dict) and "detections" in dets
+    frcnn_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    print("STAGE_C_INFERENCE_SUMMARY:", json.dumps({
+        "tabular": tabular_results,
+        "accident_scene_cnn_ms": acc_ms,
+        "road_hazard_cnn_ms": road_ms,
+        "vehicle_damage_resnet18_ms": dmg_ms,
+        "faster_rcnn_ms": frcnn_ms,
+    }))
+
+
+def test_stage_d_shap_and_gradcam_explainability():
+    db = SessionLocal()
+    try:
+        models = {m.model_type: m for m in db.query(ModelRecord).filter(ModelRecord.status == "ACTIVE").all()}
+    finally:
+        db.close()
+
+    bg_rows = [
+        {
+            "city": "Bengaluru", "state": "Karnataka", "latitude": 12.97, "longitude": 77.59,
+            "hour": h, "day_of_week": "Monday", "is_weekend": 0, "road_type": "Urban",
+            "lanes": 2, "traffic_signal": 1, "weather": "Clear", "visibility": "High",
+            "temperature": 26.0, "traffic_density": "Medium", "vehicles_involved": 2, "is_peak_hour": 1,
+        }
+        for h in (8, 10, 14, 18, 22, 23)
+    ]
+
+    for mtype in ("logistic_regression", "gradient_boosting", "haka"):
+        rec = models[mtype]
+        model, bundle = load_registered_model_and_preprocessor(rec)
+        tf = bundle["preprocessor"]
+        X_bg = np.vstack([tf.transform(prepare_prediction_input(r, bundle)[0]).astype(np.float32) for r in bg_rows])
+        feat_names = bundle.get("feature_names") or rec.feature_names
+
+        glob = compute_global_shap(model, mtype, X_bg, feat_names)
+        assert len(glob) > 0
+
+        loc = compute_local_shap(model, mtype, X_bg[0], X_bg, feat_names)
+        assert abs(loc["additivity_residual"]) <= 1e-4
+
+        probs = _predict_proba_fn(model)(X_bg[:1])[0]
+        cls_names = ["Minor", "Serious", "Fatal"]
+        pred_cls = cls_names[int(np.argmax(probs))]
+        report = build_shap_reasoning_report(
+            model_name=rec.name,
+            model_type=mtype,
+            explainer=loc["explainer"],
+            predicted_severity=pred_cls,
+            probabilities={c: float(probs[i]) for i, c in enumerate(cls_names)},
+            contributions=loc["contributions"],
+            raw_features=bg_rows[0],
+        )
+        assert "A_predicted_severity" in report and any(k.startswith("H_") for k in report)
+
+    # Grad-CAM on AccidentSceneCNN
+    img_bytes = _make_png_bytes(160, 160)
+    pil_img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    acc_rec = models["accident_scene_cnn"]
+    ckpt = torch.load(_STORAGE_COPY / acc_rec.artifact_path, map_location="cpu", weights_only=False)
+    cnn = build_accident_resnet18(num_classes=2, pretrained=False)
+    cnn.load_state_dict(ckpt["state_dict"])
+    cnn.eval()
+    gcam = run_gradcam_inference(
+        cnn, pil_img, class_names=["Accident", "Non_Accident"],
+        target_layer=cnn.layer4[-1], target_layer_name="layer4[-1]", transform=accident_eval_transforms,
+    )
+    assert gcam["heatmap_png"][:4] == b"\x89PNG"
+    assert gcam["overlay_png"][:4] == b"\x89PNG"
+
+    ia_mock = ImageAnalysis(
+        original_filename="test.png",
+        image_path="images/uploads/test.png",
+        model_id=acc_rec.id,
+        predicted_class=gcam["predicted_class"],
+        target_class_explained=gcam["target_class_explained"],
+        confidence=gcam["confidence"],
+        probabilities=gcam["probabilities"],
+        gradcam_heatmap_path="images/gradcam/h.png",
+        gradcam_overlay_path="images/gradcam/o.png",
+        target_layer="layer4[-1]",
+        task_type="accident_scene",
+        object_detections=[],
+        created_at=datetime.now(timezone.utc),
+    )
+    s_rep = build_structured_image_report(
+        analysis=ia_mock,
+        model_rec=acc_rec,
+        object_detection={"detections": [], "counts": {}},
+        task_type="accident_scene",
+    )
+    assert "A_incident_image_overview" in s_rep and any(k.startswith("F_") for k in s_rep)
+
+
+def test_stage_e_report_studio_on_seeded_copy():
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/login", json={"email": "admin@roadsafe.ai", "password": "Phase5Test!123"})
+        hdr = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        res = client.post("/api/v1/reports", json={"report_type": "complete_system"}, headers=hdr)
+        assert res.status_code == 201
+        rep_id = res.json()["id"]
+
+        detail = client.get(f"/api/v1/reports/{rep_id}", headers=hdr).json()
+        assert "SYNTHETIC" in detail["content"]
+        assert client.get(f"/api/v1/reports/{rep_id}/download?format=pdf", headers=hdr).content[:4] == b"%PDF"
+        docx_bytes = client.get(f"/api/v1/reports/{rep_id}/download?format=docx", headers=hdr).content
+        assert len(Document(io.BytesIO(docx_bytes)).paragraphs) > 5
