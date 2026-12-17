@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { VehicleScene } from "./VehicleScene";
@@ -80,14 +80,31 @@ function HighwayEnvironment({ reducedMotion }: { reducedMotion: boolean }) {
 }
 
 export function RoadScene({ reducedMotion = false }: { reducedMotion?: boolean }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isVisible, setIsVisible] = useState(true);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsVisible(entry.isIntersecting),
+      { threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <Canvas
-      dpr={[1, 1.5]}
-      camera={{ position: [2.6, 1.65, 5.4], fov: 44 }}
-      gl={{ antialias: true, powerPreference: "high-performance" }}
-      className="h-full w-full"
-    >
-      <HighwayEnvironment reducedMotion={reducedMotion} />
-    </Canvas>
+    <div ref={containerRef} className="h-full w-full">
+      <Canvas
+        frameloop={reducedMotion || !isVisible ? "demand" : "always"}
+        dpr={[1, 1.5]}
+        camera={{ position: [2.6, 1.65, 5.4], fov: 44 }}
+        gl={{ antialias: true, powerPreference: "high-performance" }}
+        className="h-full w-full"
+      >
+        <HighwayEnvironment reducedMotion={reducedMotion} />
+      </Canvas>
+    </div>
   );
 }

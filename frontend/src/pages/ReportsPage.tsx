@@ -244,11 +244,12 @@ export function ReportsPage() {
 
           <div className="grid gap-3 md:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs text-[#A7B1BA]">Report Category</label>
+              <label htmlFor="report-category" className="mb-1 block text-xs text-[#A7B1BA]">Report Category</label>
               <select
+                id="report-category"
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="w-full rounded-lg border border-[#253A4D] bg-[#101820] px-3 py-2 text-xs text-[#F2F4F5]"
+                className="rs-select w-full"
               >
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -259,11 +260,12 @@ export function ReportsPage() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-[#A7B1BA]">Scope Dataset (Optional)</label>
+              <label htmlFor="report-dataset-scope" className="mb-1 block text-xs text-[#A7B1BA]">Scope Dataset (Optional)</label>
               <select
+                id="report-dataset-scope"
                 value={selectedDatasetId}
                 onChange={(e) => setSelectedDatasetId(e.target.value)}
-                className="w-full rounded-lg border border-[#253A4D] bg-[#101820] px-3 py-2 text-xs text-[#F2F4F5]"
+                className="rs-select w-full"
               >
                 <option value="">All Registered Datasets</option>
                 {(sources?.datasets || []).map((d) => (
@@ -275,13 +277,14 @@ export function ReportsPage() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-[#A7B1BA]">Custom Title (Optional)</label>
+              <label htmlFor="report-custom-title" className="mb-1 block text-xs text-[#A7B1BA]">Custom Title (Optional)</label>
               <input
+                id="report-custom-title"
                 type="text"
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
                 placeholder={activeCat?.default_title || "Auto-generated from category"}
-                className="w-full rounded-lg border border-[#253A4D] bg-[#101820] px-3 py-2 text-xs text-[#F2F4F5]"
+                className="rs-input w-full"
               />
             </div>
           </div>
@@ -329,10 +332,11 @@ export function ReportsPage() {
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#A7B1BA]" />
               <input
                 type="text"
+                aria-label="Search report history"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search report history..."
-                className="w-full rounded-lg border border-[#253A4D] bg-[#101820] py-1.5 pl-8 pr-3 text-xs text-[#F2F4F5]"
+                className="rs-input w-full py-1.5 pl-8 pr-3"
               />
             </div>
             <select

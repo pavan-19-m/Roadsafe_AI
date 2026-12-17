@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
@@ -14,7 +14,7 @@ const STAGES = [
 
 function PipelineNodes({ reducedMotion }: { reducedMotion: boolean }) {
   const pulseRef = useRef<THREE.Mesh>(null);
-  const points = STAGES.map((s) => new THREE.Vector3(...s.pos));
+  const points = useMemo(() => STAGES.map((s) => new THREE.Vector3(...s.pos)), []);
 
   useFrame((state) => {
     if (!pulseRef.current || reducedMotion) return;
@@ -62,14 +62,31 @@ function PipelineNodes({ reducedMotion }: { reducedMotion: boolean }) {
 }
 
 export function ModelPipelineScene({ reducedMotion = false }: { reducedMotion?: boolean }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isVisible, setIsVisible] = useState(true);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsVisible(entry.isIntersecting),
+      { threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <Canvas
-      dpr={[1, 1.5]}
-      camera={{ position: [0, 0.6, 8.2], fov: 42 }}
-      gl={{ antialias: true, powerPreference: "high-performance" }}
-      className="h-full w-full"
-    >
-      <PipelineNodes reducedMotion={reducedMotion} />
-    </Canvas>
+    <div ref={containerRef} className="h-full w-full">
+      <Canvas
+        frameloop={reducedMotion || !isVisible ? "demand" : "always"}
+        dpr={[1, 1.5]}
+        camera={{ position: [0, 0.6, 8.2], fov: 42 }}
+        gl={{ antialias: true, powerPreference: "high-performance" }}
+        className="h-full w-full"
+      >
+        <PipelineNodes reducedMotion={reducedMotion} />
+      </Canvas>
+    </div>
   );
 }

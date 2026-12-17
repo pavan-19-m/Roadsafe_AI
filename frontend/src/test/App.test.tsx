@@ -46,6 +46,18 @@ describe("LoginPage & Authentication UI", () => {
     fireEvent.click(registerBtn);
     expect(screen.getByText(/Full Name/i)).toBeInTheDocument();
   });
+  it("syncs registration mode from /register URL and has empty initial credentials", () => {
+    render(
+      <MemoryRouter initialEntries={["/register"]}>
+        <AuthProvider>
+          <LoginPage />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(screen.getByLabelText(/Full Name/i)).toBeInTheDocument();
+    expect((screen.getByLabelText(/Email/i) as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText(/Password/i) as HTMLInputElement).value).toBe("");
+  });
 });
 
 describe("ShapReasoningReport Component", () => {

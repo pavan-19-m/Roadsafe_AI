@@ -45,7 +45,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/analysis", label: "EDA & Quality", icon: <BarChart3 className="h-4 w-4" /> },
   { to: "/hotspots", label: "Hotspot Analytics", icon: <MapPin className="h-4 w-4" /> },
   { to: "/experiments", label: "Experiment History", icon: <History className="h-4 w-4" /> },
-  { to: "/reports", label: "Reports (MD / PDF)", icon: <FileText className="h-4 w-4" /> },
+  { to: "/reports", label: "Report Studio", icon: <FileText className="h-4 w-4" /> },
   { to: "/research", label: "Research Hub", icon: <BookOpen className="h-4 w-4" /> },
   { to: "/settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
   { to: "/admin/users", label: "Administration", icon: <Shield className="h-4 w-4" />, roles: ["ADMIN"] },
@@ -67,6 +67,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-[#101820] text-[#F2F4F5]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-[#E04F45] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
       {open && (
         <div
           className="fixed inset-0 z-30 bg-black/60 lg:hidden"
@@ -165,7 +171,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </Link>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 lg:p-6">{children}</main>
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 p-4 focus:outline-none lg:p-6">{children}</main>
       </div>
     </div>
   );

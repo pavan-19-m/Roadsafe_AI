@@ -72,7 +72,7 @@ export function DashboardPage() {
           title="No datasets uploaded yet"
           description="Upload a verified road accident CSV dataset to begin exploratory analysis and model training."
           action={
-            <Link to="/datasets" className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-500">
+            <Link to="/datasets" className="rs-btn-primary px-4 py-2 text-xs">
               Go to Datasets
             </Link>
           }
@@ -115,63 +115,68 @@ export function DashboardPage() {
           </div>
 
           <div className="mt-6 grid gap-6 lg:grid-cols-2">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+            <div className="rs-card p-5">
               <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-200">
+                <h2 className="text-sm font-semibold text-[#F2F4F5]">
                   Severity Distribution ({data.latest_dataset?.name})
                 </h2>
-                {data.latest_dataset?.is_synthetic && <StatusBadge status="SYNTHETIC" />}
+                <StatusBadge status={data.latest_dataset?.is_synthetic ? "SYNTHETIC" : "REAL"} />
               </div>
               {sevData.length > 0 ? (
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={sevData}>
-                      <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
-                      <YAxis stroke="#94a3b8" fontSize={12} />
+                      <XAxis dataKey="name" stroke="#A7B1BA" fontSize={12} />
+                      <YAxis stroke="#A7B1BA" fontSize={12} />
                       <Tooltip
-                        contentStyle={{ backgroundColor: "#0f172a", borderColor: "#1e293b", color: "#f1f5f9" }}
+                        contentStyle={{ backgroundColor: "#101820", borderColor: "#253A4D", color: "#F2F4F5" }}
                       />
                       <Bar dataKey="count" radius={[6, 6, 0, 0]}>
                         {sevData.map((entry) => (
-                          <Cell key={entry.name} fill={COLORS[entry.name] || "#14b8a6"} />
+                          <Cell key={entry.name} fill={COLORS[entry.name] || "#38BDF8"} />
                         ))}
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               ) : (
-                <div className="py-12 text-center text-xs text-slate-500">No severity counts available.</div>
+                <div className="py-12 text-center text-xs text-[#A7B1BA]">No severity counts available.</div>
               )}
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-              <h2 className="mb-4 text-sm font-semibold text-slate-200">Recent Training &amp; Predictions</h2>
+            <div className="rs-card p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-[#F2F4F5]">Recent Training &amp; Predictions</h2>
+                <Link to="/reports" className="text-xs font-medium text-[#38BDF8] hover:underline">
+                  Open Report Studio &rarr;
+                </Link>
+              </div>
               {data.latest_training_job ? (
-                <div className="mb-4 flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                <div className="mb-4 flex items-center justify-between rounded-lg border border-[#253A4D] bg-[#101820] p-3">
                   <div>
-                    <div className="text-xs font-medium text-slate-200">
+                    <div className="text-xs font-medium text-[#F2F4F5]">
                       Latest Training Job: {data.latest_training_job.model_type}
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] text-[#A7B1BA]">
                       Progress: {Math.round(data.latest_training_job.progress * 100)}%
                     </div>
                   </div>
                   <StatusBadge status={data.latest_training_job.status} />
                 </div>
               ) : (
-                <div className="mb-4 text-xs text-slate-500">No training jobs recorded yet.</div>
+                <div className="mb-4 text-xs text-[#A7B1BA]">No training jobs recorded yet.</div>
               )}
 
               <div className="space-y-2">
                 {data.recent_predictions.length === 0 ? (
-                  <div className="text-xs text-slate-500">No predictions recorded yet.</div>
+                  <div className="text-xs text-[#A7B1BA]">No predictions recorded yet.</div>
                 ) : (
                   data.recent_predictions.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between rounded-lg border border-slate-800/80 px-3 py-2 text-xs"
+                      className="flex items-center justify-between rounded-lg border border-[#253A4D]/70 bg-[#101820]/60 px-3 py-2 text-xs"
                     >
-                      <span className="text-slate-300">{p.model_name}</span>
+                      <span className="text-[#F2F4F5]">{p.model_name}</span>
                       <StatusBadge status={p.predicted_class} />
                     </div>
                   ))

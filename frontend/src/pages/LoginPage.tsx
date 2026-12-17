@@ -1,15 +1,22 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Brain, Lock, Mail } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { apiRequest, ApiError } from "../lib/api";
-import { ErrorAlert } from "../components/UiPrimitives";
+import { ErrorAlert, NoticeAlert } from "../components/UiPrimitives";
+
+function modeFromPath(pathname: string): "login" | "register" | "forgot" | "reset" {
+  if (pathname.endsWith("/register")) return "register";
+  if (pathname.endsWith("/forgot-password")) return "forgot";
+  if (pathname.endsWith("/reset-password")) return "reset";
+  return "login";
+}
 
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">(() => modeFromPath(location.pathname));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -17,6 +24,10 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setMode(modeFromPath(location.pathname));
+  }, [location.pathname]);
 
   const from = (location.state as { from?: { pathname: string } })?.from?.pathname || "/dashboard";
 
@@ -73,37 +84,36 @@ export function LoginPage() {
         </div>
 
         {error && <div className="mb-4"><ErrorAlert message={error} /></div>}
-        {notice && (
-          <div className="mb-4 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 text-xs text-teal-200">
-            {notice}
-          </div>
-        )}
+        {notice && <div className="mb-4"><NoticeAlert message={notice} /></div>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === "register" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Full Name</label>
+              <label htmlFor="auth-fullname" className="mb-1 block text-xs font-medium text-[#A7B1BA]">Full Name</label>
               <input
+                id="auth-fullname"
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-teal-500 focus:outline-none"
+                className="rs-input w-full text-sm"
               />
             </div>
           )}
 
           {mode !== "reset" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Email</label>
+              <label htmlFor="auth-email" className="mb-1 block text-xs font-medium text-[#A7B1BA]">Email</label>
               <div className="relative">
-                <Mail className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#A7B1BA]" aria-hidden="true" />
                 <input
+                  id="auth-email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-100 focus:border-teal-500 focus:outline-none"
+                  className="rs-input w-full pl-9 text-sm"
                 />
               </div>
             </div>
@@ -111,31 +121,34 @@ export function LoginPage() {
 
           {mode === "reset" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Reset Token</label>
+              <label htmlFor="auth-token" className="mb-1 block text-xs font-medium text-[#A7B1BA]">Reset Token</label>
               <input
+                id="auth-token"
                 type="text"
                 required
                 value={resetToken}
                 onChange={(e) => setResetToken(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-teal-500 focus:outline-none"
+                className="rs-input w-full text-sm"
               />
             </div>
           )}
 
           {mode !== "forgot" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label htmlFor="auth-password" className="mb-1 block text-xs font-medium text-[#A7B1BA]">
                 {mode === "reset" ? "New Password" : "Password"}
               </label>
               <div className="relative">
-                <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#A7B1BA]" aria-hidden="true" />
                 <input
+                  id="auth-password"
                   type="password"
                   required
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-100 focus:border-teal-500 focus:outline-none"
+                  className="rs-input w-full pl-9 text-sm"
                 />
               </div>
             </div>
@@ -144,7 +157,7 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-teal-600 py-2 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-50"
+            className="rs-btn-primary w-full py-2.5 text-sm disabled:opacity-50"
           >
             {submitting
               ? "Processing..."
@@ -158,17 +171,17 @@ export function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-slate-400">
+        <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-[#A7B1BA]">
           {mode !== "login" ? (
-            <button type="button" onClick={() => setMode("login")} className="hover:text-teal-400">
+            <button type="button" onClick={() => setMode("login")} className="hover:text-[#F2F4F5]">
               Back to Sign In
             </button>
           ) : (
             <>
-              <button type="button" onClick={() => setMode("register")} className="hover:text-teal-400">
+              <button type="button" onClick={() => setMode("register")} className="hover:text-[#F2F4F5]">
                 Register Account
               </button>
-              <button type="button" onClick={() => setMode("forgot")} className="hover:text-teal-400">
+              <button type="button" onClick={() => setMode("forgot")} className="hover:text-[#F2F4F5]">
                 Forgot Password?
               </button>
             </>
