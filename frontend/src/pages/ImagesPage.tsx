@@ -5,6 +5,7 @@ import { apiRequest, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { DamageSeverity } from "../components/DamageSeverity";
 import { ErrorAlert, PageHeader, StatCard, StatusBadge } from "../components/UiPrimitives";
+import { AiActivityOrb } from "../components/AiActivityOrb";
 
 interface ImageSample {
   sample_id: number;
@@ -219,6 +220,12 @@ export function ImagesPage() {
       <DamageSeverity />
 
       {err && <ErrorAlert message={err} />}
+      {running && (
+        <AiActivityOrb
+          state="analysing"
+          detail="Running CNN image classification, object detection, and Grad-CAM attribution..."
+        />
+      )}
 
       {tab === "models" && (
         <div className="grid gap-4 md:grid-cols-2">

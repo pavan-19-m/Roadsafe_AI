@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Brain, Lock, Mail } from "lucide-react";
+import { Brain, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { apiRequest, ApiError } from "../lib/api";
 import { ErrorAlert, NoticeAlert } from "../components/UiPrimitives";
@@ -19,6 +19,7 @@ export function LoginPage() {
   const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">(() => modeFromPath(location.pathname));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState("");
   const [resetToken, setResetToken] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -71,8 +72,8 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#101820] p-4">
-      <div className="rs-card w-full max-w-md p-6 shadow-xl">
+    <div className="flex min-h-screen items-center justify-center bg-[#0D151D] p-4">
+      <div className="rs-card rs-page-enter w-full max-w-md p-6 shadow-2xl sm:p-7">
         <div className="mb-6 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E04F45]/15 text-[#E04F45]">
             <Brain className="h-5 w-5" />
@@ -103,17 +104,19 @@ export function LoginPage() {
 
           {mode !== "reset" && (
             <div>
-              <label htmlFor="auth-email" className="mb-1 block text-xs font-medium text-[#A7B1BA]">Email</label>
+              <label htmlFor="auth-email" className="mb-1.5 block text-xs font-medium text-[#A7B1BA]">Email</label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#A7B1BA]" aria-hidden="true" />
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9FB0BF]" aria-hidden="true" />
                 <input
                   id="auth-email"
                   type="email"
                   required
                   autoComplete="email"
+                  placeholder="name@organization.org"
+                  aria-invalid={Boolean(error)}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="rs-input w-full pl-9 text-sm"
+                  className="rs-input w-full py-2.5 pl-10 pr-3 text-sm"
                 />
               </div>
             </div>
@@ -135,21 +138,31 @@ export function LoginPage() {
 
           {mode !== "forgot" && (
             <div>
-              <label htmlFor="auth-password" className="mb-1 block text-xs font-medium text-[#A7B1BA]">
+              <label htmlFor="auth-password" className="mb-1.5 block text-xs font-medium text-[#A7B1BA]">
                 {mode === "reset" ? "New Password" : "Password"}
               </label>
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#A7B1BA]" aria-hidden="true" />
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9FB0BF]" aria-hidden="true" />
                 <input
                   id="auth-password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   required
                   autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  placeholder="Enter your password"
+                  aria-invalid={Boolean(error)}
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="rs-input w-full pl-9 text-sm"
+                  className="rs-input w-full py-2.5 pl-10 pr-10 text-sm"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#9FB0BF] hover:text-[#F2F4F5]"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                </button>
               </div>
             </div>
           )}

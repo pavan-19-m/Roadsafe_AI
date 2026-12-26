@@ -15,6 +15,7 @@ import { apiRequest, ApiError, downloadAuthenticatedFile, fetchAuthenticatedBlob
 import { useAuth } from "../lib/auth";
 import { MarkdownViewer } from "../components/MarkdownViewer";
 import { EmptyState, ErrorAlert, LoadingSkeleton, PageHeader } from "../components/UiPrimitives";
+import { AiActivityOrb } from "../components/AiActivityOrb";
 
 interface ReportCategory {
   id: string;
@@ -310,14 +311,18 @@ export function ReportsPage() {
             </button>
 
             {generating && (
-              <div className="flex flex-1 items-center gap-3 text-xs text-[#A7B1BA]">
-                <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#101820]">
+              <div className="flex flex-1 flex-col gap-2">
+                <AiActivityOrb
+                  compact
+                  state="generating"
+                  detail={`${jobStatus || "Generating"} — ${Math.round(jobProgress * 100)}%`}
+                />
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#101820]">
                   <div
                     className="h-full bg-[#E04F45] transition-all"
                     style={{ width: `${Math.max(10, Math.round(jobProgress * 100))}%` }}
                   />
                 </div>
-                <span>{jobStatus} ({Math.round(jobProgress * 100)}%)</span>
               </div>
             )}
           </div>
@@ -329,14 +334,14 @@ export function ReportsPage() {
         <div className="space-y-3 lg:col-span-5">
           <div className="rs-card flex flex-wrap items-center gap-2 p-3">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#A7B1BA]" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9FB0BF]" aria-hidden="true" />
               <input
                 type="text"
                 aria-label="Search report history"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search report history..."
-                className="rs-input w-full py-1.5 pl-8 pr-3"
+                className="rs-input w-full py-1.5 pl-9 pr-3"
               />
             </div>
             <select

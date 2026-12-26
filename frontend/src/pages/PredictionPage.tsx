@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BatchPrediction } from "../components/BatchPrediction";
 import { apiRequest, ApiError } from "../lib/api";
 import { ErrorAlert, PageHeader } from "../components/UiPrimitives";
+import { AiActivityOrb } from "../components/AiActivityOrb";
 import { ShapReasoningData, ShapReasoningReport } from "../components/ShapReasoningReport";
 
 interface PredictionResult {
@@ -100,7 +101,13 @@ export function PredictionPage() {
           </button>
         </form>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-4">
+          {loading && (
+            <AiActivityOrb
+              state="analysing"
+              detail="Running tabular severity inference and computing SHAP explanations..."
+            />
+          )}
           {!result?.reasoning_report ? (
             <div className="rs-card py-20 text-center text-xs text-[#A7B1BA]">
               Submit accident conditions to generate the 8-section human-readable SHAP Accident Reasoning Report.

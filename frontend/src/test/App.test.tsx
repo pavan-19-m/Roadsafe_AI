@@ -5,6 +5,7 @@ import App from "../App";
 import { AuthProvider } from "../lib/auth";
 import { Layout } from "../components/Layout";
 import { LoginPage } from "../pages/LoginPage";
+import { AiActivityOrb } from "../components/AiActivityOrb";
 import { ShapReasoningReport, ShapReasoningData } from "../components/ShapReasoningReport";
 
 beforeAll(() => {
@@ -57,12 +58,31 @@ describe("LoginPage & Authentication UI", () => {
     );
     expect(screen.getByLabelText(/Full Name/i)).toBeInTheDocument();
     expect((screen.getByLabelText(/Email/i) as HTMLInputElement).value).toBe("");
-    expect((screen.getByLabelText(/Password/i) as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText(/^Password$/i) as HTMLInputElement).value).toBe("");
+  });
+
+  it("uses pl-10 icon spacing and toggles password visibility cleanly", () => {
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <AuthProvider>
+          <LoginPage />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    const emailInput = screen.getByLabelText(/Email/i);
+    const pwdInput = screen.getByLabelText(/^Password$/i) as HTMLInputElement;
+    expect(emailInput.className).toContain("pl-10");
+    expect(pwdInput.className).toContain("pl-10");
+    expect(pwdInput.type).toBe("password");
+    fireEvent.click(screen.getByRole("button", { name: /Show password/i }));
+    expect(pwdInput.type).toBe("text");
+    fireEvent.click(screen.getByRole("button", { name: /Hide password/i }));
+    expect(pwdInput.type).toBe("password");
   });
 });
 
 describe("Application Shell & Grouped Navigation", () => {
-  it("renders grouped navigation sections, skip link, Report Studio, and excludes Research Paper Studio", () => {
+  it("renders grouped navigation sections, skip link, Report Studio, collapsible sidebar, and mobile nav", () => {
     render(
       <MemoryRouter initialEntries={["/dashboard"]}>
         <AuthProvider>
@@ -78,6 +98,21 @@ describe("Application Shell & Grouped Navigation", () => {
     expect(screen.getByText(/Data & Models/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Report Studio/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/Research Paper Studio/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: /Mobile primary navigation/i })).toBeInTheDocument();
+    const collapseBtn = screen.getByRole("button", { name: /Collapse sidebar/i });
+    fireEvent.click(collapseBtn);
+    expect(screen.getByRole("button", { name: /Expand sidebar/i })).toBeInTheDocument();
+  });
+});
+
+describe("AiActivityOrb Component", () => {
+  it("renders accessible status labels for active, completed, and failed states", () => {
+    const { rerender } = render(<AiActivityOrb state="analysing" detail="Computing SHAP values" />);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-label", "Analysing: Computing SHAP values");
+    rerender(<AiActivityOrb state="completed" detail="Finished" />);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-label", "Completed: Finished");
+    rerender(<AiActivityOrb state="failed" detail="Network error" />);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-label", "Failed: Network error");
   });
 });
 

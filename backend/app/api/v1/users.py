@@ -4,7 +4,7 @@ from typing import List
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from ...core.exceptions import NotFoundError
+from ...core.exceptions import AppError, NotFoundError
 from ...db.models import User
 from ...db.session import get_db
 from ...schemas import UserCreateRequest, UserOut, UserUpdateRequest
@@ -59,6 +59,11 @@ def update_user(
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
         raise NotFoundError("User not found")
+    if u.id == admin.id:
+        if payload.role is not None and payload.role != admin.role:
+            raise AppError("Administrators cannot change their own role")
+        if payload.is_active is False:
+            raise AppError("Administrators cannot deactivate their own account")
     if payload.full_name is not None:
         u.full_name = payload.full_name
     if payload.role is not None:
@@ -80,6 +85,8 @@ def delete_user(
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
         raise NotFoundError("User not found")
+    if u.id == admin.id:
+        raise AppError("Administrators cannot delete their own account")
     db.delete(u)
     db.commit()
     log_audit_event(db, "ADMIN_DELETE_USER", "user", user_id=admin.id, resource_id=user_id)
