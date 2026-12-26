@@ -28,6 +28,12 @@ describe("RoadSafe AI 3D Landing Page", () => {
   it("renders hero, Grad-CAM showcase, and model section without WebGL", async () => {
     render(<App />);
     expect(await screen.findByText(/Predicting Severity\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Beyond the prediction\. Understand the incident\./i)).toBeInTheDocument();
+    expect(screen.getByText("PREDICT")).toBeInTheDocument();
+    expect(screen.getByText("VISUALISE")).toBeInTheDocument();
+    expect(screen.getByText("EXPLAIN")).toBeInTheDocument();
+    expect(screen.getByText("CONNECT")).toBeInTheDocument();
+    expect(screen.queryByText(/MoRTH/i)).not.toBeInTheDocument();
     expect(screen.getByText(/See what the model sees\./i)).toBeInTheDocument();
     expect(screen.getByText(/Four models\. One comparative study\./i)).toBeInTheDocument();
   });
