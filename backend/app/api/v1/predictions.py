@@ -6,8 +6,9 @@ from datetime import datetime, timezone
 from threading import Lock, Thread
 from collections import defaultdict
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from pydantic import ValidationError
+from typing import Optional
+from fastapi import APIRouter, Body, Depends, File, Form, Query, UploadFile
+from pydantic import BaseModel, ValidationError
 import hashlib
 import time
 from sqlalchemy.orm import Session
@@ -329,6 +330,76 @@ def run_batch(db, user_id, df, rec, raw, include_shap, progress=None, shap_budge
 
 _batch_lock = Lock()
 
+_SCHEMA_ALIAS_CANDIDATES = {
+    "speed_limit_kmph": ["speed_kmh"],
+    "speed_kmph": ["speed_kmh"],
+    "speed_limit": ["speed_kmh"],
+    "weather": ["weather_conditions"],
+    "weather_condition": ["weather_conditions"],
+    "road_surface": ["road_surface_conditions", "surface"],
+    "surface_condition": ["road_surface_conditions", "surface"],
+    "lighting_condition": ["light_conditions"],
+    "lighting": ["light_conditions"],
+    "number_of_vehicles": ["number_of_vehicles_involved"],
+    "vehicles_involved": ["number_of_vehicles_involved"],
+    "junction_type": ["junction_detail"],
+    "time_of_day": ["time"],
+    "driver_age": ["age_band_of_driver"],
+    "driver_gender": ["sex_of_driver"],
+}
+
+
+class BatchResumeRequest(BaseModel):
+    model_id: Optional[str] = None
+    mapping: Optional[CsvMapping] = None
+
+
+def _compute_batch_mapping_diagnostics(df_raw: pd.DataFrame, profile: CsvMapping, rec) -> dict:
+    _, bundle = load_registered_model_and_preprocessor(rec)
+    if bundle is None:
+        raise AppError("Frozen preprocessing artifact unavailable", status_code=409)
+    schema_fields = feature_schema(bundle)
+    structural = {field["name"] for field in schema_fields}
+    csv_columns = [str(c) for c in df_raw.columns]
+
+    mapped_df = profile.apply(df_raw)
+    effective_structural = set(structural)
+    if "time" in mapped_df.columns:
+        effective_structural.discard("hour")
+
+    matched = sorted(effective_structural.intersection(mapped_df.columns))
+    unmatched = sorted(effective_structural - set(matched))
+    ratio = len(matched) / len(effective_structural) if effective_structural else 1.0
+    coverage_ok = (not effective_structural) or (ratio >= 0.5)
+
+    suggested_aliases: dict[str, str] = {}
+    used_targets = set(profile.aliases.values()) | set(matched)
+    for col in csv_columns:
+        norm = col.strip().lower().replace(" ", "_").replace("-", "_")
+        if norm in effective_structural and norm not in used_targets and col not in profile.aliases:
+            suggested_aliases[col] = norm
+            used_targets.add(norm)
+            continue
+        for candidate in _SCHEMA_ALIAS_CANDIDATES.get(norm, []):
+            if candidate in effective_structural and candidate not in used_targets and col not in profile.aliases:
+                suggested_aliases[col] = candidate
+                used_targets.add(candidate)
+                break
+
+    return {
+        "model_id": rec.id,
+        "model_name": rec.name,
+        "model_version": rec.version,
+        "required_features": schema_fields,
+        "csv_columns": csv_columns,
+        "current_mapping": profile.model_dump(),
+        "matched_features": matched,
+        "unmatched_features": unmatched,
+        "coverage_ratio": round(ratio, 4),
+        "coverage_ok": coverage_ok,
+        "suggested_aliases": suggested_aliases,
+    }
+
 
 @router.post("/batch-jobs", status_code=202)
 def start_batch_job(
@@ -339,14 +410,22 @@ def start_batch_job(
     settings = get_settings()
     content = file.file.read(settings.MAX_UPLOAD_SIZE_MB * 1024**2 + 1)
     validate_csv_upload(file.filename or "upload.csv", content)
+    df_raw = _parse_csv_bytes(content)
     try:
         profile = CsvMapping.model_validate_json(mapping)
-        frame = profile.apply(_parse_csv_bytes(content))
+        frame = profile.apply(df_raw)
     except ValueError as exc:
         raise AppError(str(exc), status_code=400) from exc
     if not 1 <= len(frame) <= settings.MAX_BATCH_PREDICTION_ROWS:
         raise AppError(f"Provide 1 to {settings.MAX_BATCH_PREDICTION_ROWS} CSV rows", status_code=422)
     model = resolve_model_record(db, model_id=model_id)
+    diag = _compute_batch_mapping_diagnostics(df_raw, profile, model)
+    if not diag["coverage_ok"]:
+        missing_preview = ", ".join(diag["unmatched_features"][:6])
+        raise AppError(
+            f"CSV maps to fewer than half of the model inputs ({len(diag['matched_features'])}/{len(diag['matched_features']) + len(diag['unmatched_features'])}). Missing: {missing_preview}",
+            status_code=422,
+        )
     version, defaults = current_experiment_settings(db)
     with _batch_lock:
         active = db.query(TrainingJob).filter_by(model_type="batch_shap").filter(
@@ -426,9 +505,42 @@ def execute_batch_job(job_id):
         db.commit()
 
 
+@router.get("/batch-jobs/{job_id}/mapping-diagnostics")
+def get_batch_mapping_diagnostics(
+    job_id: str,
+    model_id: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(Role.ADMIN, Role.ANALYST)),
+):
+    job = db.get(TrainingJob, job_id)
+    if not job or job.model_type != "batch_shap" or (job.created_by != user.id and user.role != Role.ADMIN.value):
+        raise NotFoundError("Batch job not found")
+    config = job.configuration or {}
+    storage = get_storage()
+    if not config.get("source_key") or not storage.exists(config["source_key"]):
+        raise NotFoundError("Saved inference CSV artifact not found")
+    raw = storage.get_bytes(config["source_key"])
+    if config.get("dataset_sha256") and hashlib.sha256(raw).hexdigest() != config["dataset_sha256"]:
+        raise AppError("Inference file hash mismatch", status_code=409)
+    df_raw = _parse_csv_bytes(raw)
+    profile = CsvMapping.model_validate(config.get("mapping") or {})
+    target_model = resolve_model_record(db, model_id=model_id or config.get("model_id"))
+    diag = _compute_batch_mapping_diagnostics(df_raw, profile, target_model)
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "error_message": job.error_message,
+        **diag,
+    }
+
+
 @router.post("/batch-jobs/{job_id}/resume", status_code=202)
-def resume_batch(job_id: str, db: Session = Depends(get_db),
-                 user: User = Depends(require_roles(Role.ADMIN, Role.ANALYST))):
+def resume_batch(
+    job_id: str,
+    payload: Optional[BatchResumeRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(Role.ADMIN, Role.ANALYST)),
+):
     with _batch_lock:
         job = db.get(TrainingJob, job_id)
         if not job or job.model_type != "batch_shap" or (job.created_by != user.id and user.role != Role.ADMIN.value):
@@ -437,8 +549,43 @@ def resume_batch(job_id: str, db: Session = Depends(get_db),
             raise AppError("Only interrupted, cancelled or failed jobs can resume", status_code=409)
         if db.query(TrainingJob).filter_by(model_type="batch_shap").filter(TrainingJob.status.in_(["QUEUED", "RUNNING"])).count():
             raise AppError("A batch job is already running", status_code=429)
+
+        config = dict(job.configuration or {})
+        storage = get_storage()
+        if not config.get("source_key") or not storage.exists(config["source_key"]):
+            raise NotFoundError("Saved inference CSV artifact not found")
+        raw = storage.get_bytes(config["source_key"])
+        if config.get("dataset_sha256") and hashlib.sha256(raw).hexdigest() != config["dataset_sha256"]:
+            raise AppError("Inference file hash mismatch", status_code=409)
+
+        df_raw = _parse_csv_bytes(raw)
+        target_model_id = (payload.model_id if payload and payload.model_id else None) or config.get("model_id")
+        target_model = resolve_model_record(db, model_id=target_model_id)
+        try:
+            profile = (payload.mapping if payload and payload.mapping else None) or CsvMapping.model_validate(config.get("mapping") or {})
+            diag = _compute_batch_mapping_diagnostics(df_raw, profile, target_model)
+        except ValueError as exc:
+            raise AppError(str(exc), status_code=400) from exc
+
+        if not diag["coverage_ok"]:
+            missing_preview = ", ".join(diag["unmatched_features"][:6])
+            raise AppError(
+                f"Cannot resume: CSV still maps to fewer than half of the model inputs ({len(diag['matched_features'])}/{len(diag['matched_features']) + len(diag['unmatched_features'])}). Missing: {missing_preview}",
+                status_code=422,
+            )
+
+        if "original_configuration" not in config:
+            config["original_configuration"] = {
+                "model_id": config.get("model_id"),
+                "model_version": config.get("model_version"),
+                "mapping": config.get("mapping"),
+            }
+        config["model_id"] = target_model.id
+        config["model_version"] = target_model.version
+        config["mapping"] = profile.model_dump()
+        job.configuration = config
         job.status, job.error_message, job.completed_at = "QUEUED", None, None
-        job.logs = [*job.logs, "Resume requested. Reusing persisted chunks."]
+        job.logs = [*job.logs, f"Resume requested for {target_model.name} v{target_model.version} ({len(diag['matched_features'])} matched features)."]
         db.commit()
         Thread(target=execute_batch_job, args=(job_id,), daemon=True).start()
     return {"job_id": job_id}

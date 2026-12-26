@@ -6,9 +6,16 @@ import { AuthProvider } from "../lib/auth";
 import { Layout } from "../components/Layout";
 import { LoginPage } from "../pages/LoginPage";
 import { AiActivityOrb } from "../components/AiActivityOrb";
+import { AnalysisPage } from "../pages/AnalysisPage";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ShapReasoningReport, ShapReasoningData } from "../components/ShapReasoningReport";
 
 beforeAll(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
@@ -176,5 +183,51 @@ describe("ShapReasoningReport Component", () => {
     expect(screen.getByText(/F\. Vehicle and Safety Factors/i)).toBeInTheDocument();
     expect(screen.getByText(/G\. What the Model Cannot Determine/i)).toBeInTheDocument();
     expect(screen.getByText(/H\. Technical Explanation/i)).toBeInTheDocument();
+  });
+});
+
+describe("AnalysisPage Empty Cross-Tabulation Handling", () => {
+  it("renders an honest empty state instead of a blank chart when cross_tabulations is empty", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/datasets/") && url.includes("/analysis")) {
+        return new Response(
+          JSON.stringify({
+            dataset_id: "ds-1",
+            dataset_name: "Minimal Dataset",
+            total_records: 4,
+            severity_distribution: [
+              { severity: "Minor", count: 0, percentage: 0 },
+              { severity: "Serious", count: 0, percentage: 0 },
+              { severity: "Fatal", count: 4, percentage: 100 },
+            ],
+            missing_values: [],
+            cross_tabulations: {},
+            disclaimer: "Exploratory statistics only.",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/datasets")) {
+        return new Response(JSON.stringify([{ id: "ds-1", name: "Minimal Dataset" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AnalysisPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText(/No cross-tabulation features available/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Severity Distribution/i })).toBeInTheDocument();
+    fetchSpy.mockRestore();
   });
 });

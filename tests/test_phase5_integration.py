@@ -361,3 +361,106 @@ def test_stage_f_direct_api_rbac_and_damage_model_metadata():
         assert all("dataset_filename" in r and "checkpoint_exists" in r and "provenance_note" in r for r in rows)
         v1 = next((r for r in rows if r["version"] == 1), None)
         assert v1 is not None and v1["checkpoint_exists"] is True
+
+
+def test_stage_g_batch_shap_mapping_diagnostics_and_resume():
+    """Verify up-front feature coverage rejection, mapping diagnostics, RBAC, and validated resume."""
+    import hashlib
+    from backend.app.db.models import TrainingJob
+    from backend.app.storage.factory import get_storage
+
+    with TestClient(app) as client:
+        admin_tok = client.post("/api/v1/auth/login", json={"email": "admin@roadsafe.ai", "password": "Phase5Test!123"}).json()["access_token"]
+        viewer_tok = client.post("/api/v1/auth/login", json={"email": "p10viewer@roadsafe.ai", "password": "Phase10Viewer!123"}).json()["access_token"]
+        admhdr = {"Authorization": f"Bearer {admin_tok}"}
+        vhdr = {"Authorization": f"Bearer {viewer_tok}"}
+
+        db = SessionLocal()
+        try:
+            # Find a model with ['speed_kmh', 'surface'] (e.g. haka v4) or any active haka
+            haka_v4 = db.query(ModelRecord).filter_by(model_type="haka", version=4).first()
+            target_model = haka_v4 or resolve_model_record(db, model_type="haka")
+            target_model_id = target_model.id
+            target_model_version = target_model.version
+            admin_user = db.query(User).filter_by(email="admin@roadsafe.ai").first()
+
+            csv_bytes = b"Speed_Limit_kmph,Road_Surface,Accident_Severity\n40,Dry,Minor\n60,Wet,Serious\n80,Dry,Fatal\n"
+            key = "datasets/inference/p10_test_resume.csv"
+            get_storage().put_bytes(key, csv_bytes, content_type="text/csv")
+
+            # 1. Up-front POST /batch-jobs rejects unmapped CSV (<50% coverage) with 422
+            bad_post = client.post(
+                f"/api/v1/predictions/batch-jobs?model_id={target_model_id}",
+                headers=admhdr,
+                files={"file": ("unmapped.csv", csv_bytes, "text/csv")},
+                data={"mapping": "{}"},
+            )
+            assert bad_post.status_code == 422
+
+            # 2. Seed a failed batch_shap job (simulating legacy failed record)
+            failed_job = TrainingJob(
+                model_type="batch_shap",
+                created_by=admin_user.id,
+                status="FAILED",
+                progress=0.0,
+                error_message="CSV maps to fewer than half of the model inputs. Review aliases and feature coverage.",
+                configuration={
+                    "model_id": target_model_id,
+                    "model_version": target_model_version,
+                    "source_key": key,
+                    "mapping": {"aliases": {}, "categories": {}, "scales": {}, "target": None, "labels": {}, "confirmed_injury_semantics": False},
+                    "rows": 3,
+                    "shap_budget": 16,
+                    "chunk_size": 10,
+                    "dataset_sha256": hashlib.sha256(csv_bytes).hexdigest(),
+                },
+                logs=["Batch prediction queued.", "Failed due to missing feature aliases."],
+                epoch_history=[],
+            )
+            db.add(failed_job)
+            db.commit()
+            db.refresh(failed_job)
+            job_id = failed_job.id
+        finally:
+            db.close()
+
+        # 3. VIEWER is blocked (403) from mapping diagnostics and resume
+        assert client.get(f"/api/v1/predictions/batch-jobs/{job_id}/mapping-diagnostics", headers=vhdr).status_code == 403
+        assert client.post(f"/api/v1/predictions/batch-jobs/{job_id}/resume", headers=vhdr).status_code == 403
+
+        # 4. ADMIN gets mapping diagnostics with unmatched features & schema-justified suggestions
+        diag_res = client.get(f"/api/v1/predictions/batch-jobs/{job_id}/mapping-diagnostics", headers=admhdr)
+        assert diag_res.status_code == 200
+        diag = diag_res.json()
+        assert diag["coverage_ok"] is False
+        assert "Speed_Limit_kmph" in diag["csv_columns"]
+
+        # 5. Resume without fixing mapping still fails with 422 (threshold never bypassed)
+        still_bad = client.post(f"/api/v1/predictions/batch-jobs/{job_id}/resume", headers=admhdr)
+        assert still_bad.status_code == 422
+
+        # 6. Resume with corrected aliases (when model expects speed_kmh/surface)
+        if set(f["name"] for f in diag["required_features"]) == {"speed_kmh", "surface"}:
+            res = client.post(
+                f"/api/v1/predictions/batch-jobs/{job_id}/resume",
+                headers=admhdr,
+                json={
+                    "model_id": target_model_id,
+                    "mapping": {
+                        "aliases": {"Speed_Limit_kmph": "speed_kmh", "Road_Surface": "surface"},
+                        "categories": {},
+                        "scales": {},
+                        "target": "Accident_Severity",
+                        "labels": {"Minor": "Minor", "Serious": "Serious", "Fatal": "Fatal"},
+                        "confirmed_injury_semantics": True,
+                    },
+                },
+            )
+            assert res.status_code == 202
+            for _ in range(40):
+                st = client.get(f"/api/v1/predictions/batch-jobs/{job_id}", headers=admhdr).json()
+                if st["status"] in ("COMPLETED", "FAILED"):
+                    break
+                time.sleep(0.25)
+            assert st["status"] == "COMPLETED"
+            assert st["progress"] == 1.0
