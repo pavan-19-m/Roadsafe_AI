@@ -194,7 +194,7 @@ export function ImagesPage() {
                 tab === "single" ? "bg-[#E04F45] text-white" : "border border-[#253A4D] text-[#A7B1BA]"
               }`}
             >
-              <Camera className="h-3.5 w-3.5" /> Single Image &amp; Report
+              <Camera className="h-3.5 w-3.5" /> A/B · Scene &amp; Hazard Analysis
             </button>
             <button
               type="button"
@@ -203,7 +203,7 @@ export function ImagesPage() {
                 tab === "batch" ? "bg-[#E04F45] text-white" : "border border-[#253A4D] text-[#A7B1BA]"
               }`}
             >
-              <Layers className="h-3.5 w-3.5" /> 20+ Image Experiment
+              <Layers className="h-3.5 w-3.5" /> D · Held-Out &amp; Batch Validation
             </button>
             <button
               type="button"
@@ -212,12 +212,11 @@ export function ImagesPage() {
                 tab === "models" ? "bg-[#E04F45] text-white" : "border border-[#253A4D] text-[#A7B1BA]"
               }`}
             >
-              <Info className="h-3.5 w-3.5" /> Vision Model Registry
+              <Info className="h-3.5 w-3.5" /> E · Vision Model Registry
             </button>
           </div>
         }
       />
-      <DamageSeverity />
 
       {err && <ErrorAlert message={err} />}
       {running && (
@@ -506,6 +505,7 @@ export function ImagesPage() {
           )}
         </div>
       )}
+      <DamageSeverity />
     </div>
   );
 }

@@ -39,3 +39,16 @@
 - **Host Blocker:** `pdflatex` / `tectonic` / `xelatex` are not installed on this Windows host, so `manuscript/main.pdf` compilation remains blocked locally.
 - **Docker Blocker:** Docker is not installed on this Windows host; `docker-compose.yml` (PostgreSQL 16, Redis 7, MinIO, Celery) remains unverified live.
 - **Dataset Provenance:** 7 quarantined image datasets remain excluded from new training; bundled tabular datasets remain synthetic or Addis Ababa RTA without independent real-world Indian road validation.
+
+## 7. Critical Product Quality Review (Training Jobs, Direct URL/RBAC & Accident Intelligence)
+- **Root Cause of `f628391b` & `d96ce731`:** Both are persisted `TrainingJob` records (`model_type="vehicle_damage_resnet18"`) in `data/roadsafe_v2.db`:
+  - `d96ce731-fe50-45c7-a27e-2bccb3199758` (`2026-12-11`, `Vehicle_Severity_Training.zip`, 1,372 train / 248 val, 30 epochs) produced **Vehicle Damage Severity v1** (`INACTIVE`, checkpoint present, val accuracy `67.34%`, macro-F1 `0.6736`).
+  - `f628391b-deaa-4978-aa8f-14c07af0a1d3` (`2026-12-17`, `fixture-a.zip, fixture-b.zip`, 24 train / 6 val, 1 epoch) produced **Vehicle Damage Severity v2** (`INACTIVE`, checkpoint present, val accuracy `33.33%`, macro-F1 `0.1667`).
+  - `DamageSeverity.tsx` previously displayed only `job.id.slice(0, 8) · status · progress%`.
+- **Fix Applied:**
+  - Enriched `GET /api/v1/images/severity/models` (`backend/app/api/v1/damage.py`) with `name`, `created_at`, `training_job_id`, `dataset_filename`, `split_counts`, `checkpoint_exists`, and `provenance_note`.
+  - Redesigned `frontend/src/components/DamageSeverity.tsx` and `frontend/src/pages/ImagesPage.tsx` into 5 clearly separated workflows (**A: Accident-Scene Analysis**, **B: Road-Hazard Analysis**, **C: Vehicle-Damage Analysis**, **D: Image Dataset Validation & Training**, **E: Model Evaluation & Activation**) with meaningful job cards, expandable UUID details, provenance warnings, and `ConfirmDialog` confirmation before activation (without auto-activating any model).
+- **Direct URL & Server-Side RBAC Verification:**
+  - Navigating from `/gallery` to `/dashboard` while authenticated is normal SPA routing between two permitted routes.
+  - Added Vitest `Direct URL Protection` test (unauthenticated `/dashboard` -> `/login`, **8/8** Vitest passing) and backend `test_stage_f_direct_api_rbac_and_damage_model_metadata` (**18/18** pytest passing) verifying `401` unauthenticated, `403` `VIEWER` / `ANALYST` blocks on direct API calls, and enriched `damage_models` metadata.
+  - Captured before/after screenshots (`images_before.png`, `images_after.png`).

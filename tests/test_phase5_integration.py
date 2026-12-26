@@ -310,3 +310,54 @@ def test_stage_e_report_studio_on_seeded_copy():
         assert client.get(f"/api/v1/reports/{rep_id}/download?format=pdf", headers=hdr).content[:4] == b"%PDF"
         docx_bytes = client.get(f"/api/v1/reports/{rep_id}/download?format=docx", headers=hdr).content
         assert len(Document(io.BytesIO(docx_bytes)).paragraphs) > 5
+
+
+def test_stage_f_direct_api_rbac_and_damage_model_metadata():
+    """Verify server-side RBAC on direct API calls and enriched vehicle-damage model metadata."""
+    db = SessionLocal()
+    try:
+        for email, pwd, role in (
+            ("p10viewer@roadsafe.ai", "Phase10Viewer!123", "VIEWER"),
+            ("p10analyst@roadsafe.ai", "Phase10Analyst!123", "ANALYST"),
+        ):
+            existing = db.query(User).filter(User.email == email).first()
+            if existing:
+                existing.password_hash = hash_password(pwd)
+                existing.role = role
+                existing.is_active = True
+            else:
+                db.add(User(email=email, full_name=role, password_hash=hash_password(pwd), role=role, is_active=True))
+        db.commit()
+    finally:
+        db.close()
+
+    with TestClient(app) as client:
+        # 1. Unauthenticated direct API calls rejected with 401
+        for path in ("/api/v1/images/severity/models", "/api/v1/reports", "/api/v1/users", "/api/v1/training"):
+            assert client.get(path).status_code == 401
+
+        viewer_tok = client.post("/api/v1/auth/login", json={"email": "p10viewer@roadsafe.ai", "password": "Phase10Viewer!123"}).json()["access_token"]
+        analyst_tok = client.post("/api/v1/auth/login", json={"email": "p10analyst@roadsafe.ai", "password": "Phase10Analyst!123"}).json()["access_token"]
+        admin_tok = client.post("/api/v1/auth/login", json={"email": "admin@roadsafe.ai", "password": "Phase5Test!123"}).json()["access_token"]
+
+        vhdr = {"Authorization": f"Bearer {viewer_tok}"}
+        ahdr = {"Authorization": f"Bearer {analyst_tok}"}
+        admhdr = {"Authorization": f"Bearer {admin_tok}"}
+
+        # 2. VIEWER direct API calls to privileged actions rejected with 403
+        assert client.get("/api/v1/users", headers=vhdr).status_code == 403
+        assert client.post("/api/v1/reports", json={"report_type": "complete_system"}, headers=vhdr).status_code == 403
+        assert client.post("/api/v1/images/severity/upload", headers=vhdr).status_code == 403
+
+        # 3. ANALYST blocked from ADMIN-only endpoints with 403
+        assert client.get("/api/v1/users", headers=ahdr).status_code == 403
+        assert client.post("/api/v1/images/severity/upload", headers=ahdr).status_code == 403
+
+        # 4. ADMIN damage_models metadata includes dataset_filename, checkpoint_exists, provenance_note
+        dmg_models = client.get("/api/v1/images/severity/models", headers=admhdr)
+        assert dmg_models.status_code == 200
+        rows = dmg_models.json()
+        assert len(rows) >= 1
+        assert all("dataset_filename" in r and "checkpoint_exists" in r and "provenance_note" in r for r in rows)
+        v1 = next((r for r in rows if r["version"] == 1), None)
+        assert v1 is not None and v1["checkpoint_exists"] is True

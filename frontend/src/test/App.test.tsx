@@ -116,6 +116,14 @@ describe("AiActivityOrb Component", () => {
   });
 });
 
+describe("Direct URL Protection", () => {
+  it("redirects unauthenticated direct navigation to /dashboard onto /login", async () => {
+    window.history.pushState({}, "", "/dashboard");
+    render(<App />);
+    expect(await screen.findByRole("button", { name: /Sign In/i })).toBeInTheDocument();
+  });
+});
+
 describe("ShapReasoningReport Component", () => {
   it("renders all 8 human-readable reasoning sections (A-H)", () => {
     const sampleReport: ShapReasoningData = {

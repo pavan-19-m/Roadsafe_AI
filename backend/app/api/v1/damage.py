@@ -31,7 +31,33 @@ _queue_lock = threading.Lock()
 @router.get("/models")
 def damage_models(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     rows = db.query(ModelRecord).filter_by(model_type=DAMAGE_MODEL).order_by(ModelRecord.version.desc()).all()
-    return [{"id": row.id, "version": row.version, "status": row.status, "metrics": row.metrics} for row in rows]
+    storage = get_storage()
+    out = []
+    for row in rows:
+        job = db.get(TrainingJob, row.training_job_id) if row.training_job_id else None
+        cfg = (job.configuration or {}) if job else {}
+        metrics = row.metrics or {}
+        dataset_filename = cfg.get("filename")
+        if dataset_filename and "fixture" in dataset_filename.lower():
+            provenance_note = "Synthetic/fixture validation run — not for production inference."
+        elif dataset_filename:
+            provenance_note = "External uploaded archive (unresolved upstream license; development validation only)."
+        else:
+            provenance_note = "Provenance metadata unavailable."
+        out.append({
+            "id": row.id,
+            "name": row.name,
+            "version": row.version,
+            "status": row.status,
+            "metrics": metrics,
+            "created_at": row.created_at,
+            "training_job_id": row.training_job_id,
+            "dataset_filename": dataset_filename,
+            "split_counts": cfg.get("counts") or metrics.get("split_counts"),
+            "checkpoint_exists": bool(row.artifact_path and storage.exists(row.artifact_path)),
+            "provenance_note": provenance_note,
+        })
+    return out
 
 
 @router.post("/upload")
