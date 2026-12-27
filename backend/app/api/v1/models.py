@@ -3,20 +3,30 @@
 import json
 import os
 import io
+import threading
 
 import torch
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from ...core.exceptions import AppError, NotFoundError
-from ...db.models import ModelRecord, TrainingJob, User
+from ...db.models import AuditLog, ModelRecord, TrainingJob, User
 from ...db.session import get_db
 from ...schemas import ModelRecordOut
 from ...security.rbac import Role, get_current_user, require_roles
 from ...services.audit_service import log_audit_event
 
 router = APIRouter(prefix="/models", tags=["Models"])
+_status_lock = threading.Lock()
+_CORE_REQUIRED_TYPES = {
+    "haka",
+    "standalone_kan",
+    "gradient_boosting",
+    "logistic_regression",
+    "accident_scene_cnn",
+    "road_hazard_cnn",
+}
 
 
 @router.get("", response_model=List[ModelRecordOut])
@@ -75,15 +85,40 @@ def get_model_history(model_id: str, db: Session = Depends(get_db), _: User = De
         raise NotFoundError("Model not found")
     versions = (
         db.query(ModelRecord)
-        .filter(ModelRecord.name == rec.name)
+        .filter(ModelRecord.model_type == rec.model_type)
         .order_by(ModelRecord.version.desc())
         .all()
     )
+    version_ids = [v.id for v in versions]
+    audit_rows = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.resource_type == "model",
+            AuditLog.resource_id.in_(version_ids),
+            AuditLog.action.in_(["MODEL_STATUS_CHANGE", "MODEL_ROLLBACK"]),
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    user_ids = {a.user_id for a in audit_rows if a.user_id}
+    users_by_id = {u.id: u.email for u in db.query(User).filter(User.id.in_(user_ids)).all()} if user_ids else {}
     job = db.query(TrainingJob).filter(TrainingJob.id == rec.training_job_id).first() if rec.training_job_id else None
     return {
         "model_id": rec.id,
         "versions": [ModelRecordOut.model_validate(v) for v in versions],
         "epoch_history": job.epoch_history if job else [],
+        "activation_history": [
+            {
+                "id": a.id,
+                "action": a.action,
+                "resource_id": a.resource_id,
+                "actor_email": users_by_id.get(a.user_id, "system"),
+                "details": a.details,
+                "created_at": a.created_at,
+            }
+            for a in audit_rows
+        ],
     }
 
 
@@ -95,6 +130,9 @@ def check_artifacts(record):
     from ...services.model_service import feature_schema, load_registered_model_and_preprocessor
     from ...storage.factory import get_storage
 
+    if not record.artifact_path or not get_storage().exists(record.artifact_path):
+        raise ValueError("Model checkpoint artifact is missing from storage")
+
     if record.model_type in {"road_hazard_cnn", "accident_scene_cnn", DAMAGE_MODEL}:
         raw = get_storage().get_bytes(record.artifact_path)
         checkpoint = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
@@ -104,19 +142,24 @@ def check_artifacts(record):
             state = checkpoint["model_state_dict" if legacy else "state_dict"]
         else:
             damage = record.model_type == DAMAGE_MODEL
-            if damage and (checkpoint["class_names"] != ["Minor", "Moderate", "Severe"]
-                           or checkpoint["preprocessing"] != "resnet18-imagenet-224-v1"):
+            if damage and (checkpoint.get("class_names") != ["Minor", "Moderate", "Severe"]
+                           or checkpoint.get("preprocessing") != "resnet18-imagenet-224-v1"):
                 raise ValueError("Damage checkpoint metadata is incompatible")
             model = build_accident_resnet18(3 if damage else 2, pretrained=False)
             state = checkpoint["state_dict"]
         model.load_state_dict(state)
-        return {"labels": checkpoint.get("class_names")}
+        return {"labels": checkpoint.get("class_names"), "preprocessing": checkpoint.get("preprocessing")}
     model, bundle = load_registered_model_and_preprocessor(record)
     if not bundle or bundle.get("background_sample") is None:
         raise ValueError("Fitted preprocessing or SHAP background is missing")
+    schema = feature_schema(bundle)
+    if not schema:
+        raise ValueError("Fitted preprocessing schema is empty")
+    if hasattr(model, "classes_") and list(model.classes_) != [0, 1, 2]:
+        raise ValueError("Checkpoint class ordering is incompatible with Minor/Serious/Fatal")
     if model.predict_proba(bundle["background_sample"][:1]).shape != (1, 3):
         raise ValueError("Checkpoint output is incompatible with the fitted preprocessing")
-    return {"schema": feature_schema(bundle), "preprocessing_sha256": bundle["preprocessing_sha256"]}
+    return {"schema": schema, "feature_count": len(schema), "preprocessing_sha256": bundle["preprocessing_sha256"]}
 
 
 @router.get("/{model_id}/verify")
@@ -134,23 +177,126 @@ def verify_model(model_id: str, db: Session = Depends(get_db), _: User = Depends
 @router.patch("/{model_id}/status", response_model=ModelRecordOut)
 def set_model_status(
     model_id: str,
+    request: Request,
     status_value: str = Query(pattern="^(ACTIVE|INACTIVE)$"),
+    reason: Optional[str] = Query(default=None, max_length=300),
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(Role.ADMIN)),
 ):
-    rec = db.query(ModelRecord).filter(ModelRecord.id == model_id).first()
-    if not rec:
-        raise NotFoundError("Model not found")
-    if status_value == "ACTIVE":
+    with _status_lock:
+        rec = db.query(ModelRecord).filter(ModelRecord.id == model_id).first()
+        if not rec:
+            raise NotFoundError("Model not found")
+        prev_status = rec.status
+        prev_active = (
+            db.query(ModelRecord)
+            .filter(
+                ModelRecord.model_type == rec.model_type,
+                ModelRecord.id != rec.id,
+                ModelRecord.status == "ACTIVE",
+            )
+            .order_by(ModelRecord.version.desc())
+            .first()
+        )
+        if status_value == "ACTIVE":
+            try:
+                check_artifacts(rec)
+            except Exception as exc:
+                raise AppError(f"Cannot activate this version: {exc}", status_code=409) from exc
+            db.query(ModelRecord).filter(
+                ModelRecord.model_type == rec.model_type, ModelRecord.id != rec.id, ModelRecord.status == "ACTIVE"
+            ).update({"status": "INACTIVE"}, synchronize_session=False)
+        else:
+            if rec.model_type in _CORE_REQUIRED_TYPES and prev_status == "ACTIVE" and prev_active is None:
+                raise AppError(
+                    f"Cannot deactivate the only active version for '{rec.model_type}'. Activate a replacement version first.",
+                    status_code=409,
+                )
+        rec.status = status_value
+        db.commit()
+        db.refresh(rec)
+        log_audit_event(
+            db,
+            "MODEL_STATUS_CHANGE",
+            "model",
+            user_id=user.id,
+            resource_id=rec.id,
+            details={
+                "status": status_value,
+                "previous_status": prev_status,
+                "model_type": rec.model_type,
+                "version": rec.version,
+                "previous_active_id": prev_active.id if prev_active else None,
+                "previous_active_version": prev_active.version if prev_active else None,
+                "reason": (reason or "").strip() or "Administrator registry update",
+            },
+            ip_address=request.client.host if request.client else None,
+        )
+        return ModelRecordOut.model_validate(rec)
+
+
+@router.post("/{model_id}/rollback", response_model=ModelRecordOut)
+def rollback_model_version(
+    model_id: str,
+    request: Request,
+    reason: Optional[str] = Query(default=None, max_length=300),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(Role.ADMIN)),
+):
+    with _status_lock:
+        rec = db.query(ModelRecord).filter(ModelRecord.id == model_id).first()
+        if not rec:
+            raise NotFoundError("Model not found")
+        last_change = (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.resource_type == "model",
+                AuditLog.resource_id == rec.id,
+                AuditLog.action.in_(["MODEL_STATUS_CHANGE", "MODEL_ROLLBACK"]),
+            )
+            .order_by(AuditLog.created_at.desc())
+            .first()
+        )
+        prev_id = (last_change.details or {}).get("previous_active_id") if last_change else None
+        target = db.get(ModelRecord, prev_id) if prev_id else None
+        if not target or target.id == rec.id or target.model_type != rec.model_type:
+            target = (
+                db.query(ModelRecord)
+                .filter(
+                    ModelRecord.model_type == rec.model_type,
+                    ModelRecord.id != rec.id,
+                    ModelRecord.status == "INACTIVE",
+                )
+                .order_by(ModelRecord.version.desc())
+                .first()
+            )
+        if not target:
+            raise AppError("No earlier compatible version available to roll back to", status_code=409)
         try:
-            check_artifacts(rec)
+            check_artifacts(target)
         except Exception as exc:
-            raise AppError(f"Cannot activate this version: {exc}", status_code=409) from exc
+            raise AppError(f"Rollback target failed compatibility verification: {exc}", status_code=409) from exc
+
         db.query(ModelRecord).filter(
-            ModelRecord.model_type == rec.model_type, ModelRecord.id != rec.id, ModelRecord.status == "ACTIVE"
+            ModelRecord.model_type == rec.model_type, ModelRecord.id != target.id, ModelRecord.status == "ACTIVE"
         ).update({"status": "INACTIVE"}, synchronize_session=False)
-    rec.status = status_value
-    db.commit()
-    db.refresh(rec)
-    log_audit_event(db, "MODEL_STATUS_CHANGE", "model", user_id=user.id, resource_id=rec.id, details={"status": status_value})
-    return ModelRecordOut.model_validate(rec)
+        target.status = "ACTIVE"
+        db.commit()
+        db.refresh(target)
+        log_audit_event(
+            db,
+            "MODEL_ROLLBACK",
+            "model",
+            user_id=user.id,
+            resource_id=target.id,
+            details={
+                "status": "ACTIVE",
+                "model_type": target.model_type,
+                "version": target.version,
+                "previous_active_id": rec.id,
+                "previous_active_version": rec.version,
+                "reason": (reason or "").strip() or f"Rolled back from v{rec.version} to v{target.version}",
+            },
+            ip_address=request.client.host if request.client else None,
+        )
+        return ModelRecordOut.model_validate(target)

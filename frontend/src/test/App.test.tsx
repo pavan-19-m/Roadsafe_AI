@@ -8,6 +8,7 @@ import { LoginPage } from "../pages/LoginPage";
 import { AiActivityOrb } from "../components/AiActivityOrb";
 import { AnalysisPage } from "../pages/AnalysisPage";
 import { ExperimentsPage } from "../pages/ExperimentsPage";
+import { ModelsPage } from "../pages/ModelsPage";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ShapReasoningReport, ShapReasoningData } from "../components/ShapReasoningReport";
 
@@ -336,6 +337,114 @@ describe("ExperimentsPage Readable Job History & Recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: /Configure Mapping & Resume/i }));
     expect(await screen.findByText(/Inspect & Map CSV Columns Before Resuming/i)).toBeInTheDocument();
     expect(screen.getByText(/Unmatched: speed_kmh, surface/i)).toBeInTheDocument();
+    fetchSpy.mockRestore();
+    localStorage.removeItem("roadsafe_token");
+    localStorage.removeItem("roadsafe_user");
+  });
+});
+
+describe("ModelsPage Registry Controls, Warnings & Confirmation", () => {
+  it("shows active summary, licensing/weak-validation warnings, confirmation dialog for ADMIN, and read-only for VIEWER", async () => {
+    localStorage.setItem("roadsafe_token", "test-token");
+    localStorage.setItem(
+      "roadsafe_user",
+      JSON.stringify({ id: "u1", email: "admin@roadsafe.ai", full_name: "Admin", role: "ADMIN" })
+    );
+    const sampleModels = [
+      {
+        id: "lr-v3",
+        name: "Logistic Regression",
+        model_type: "logistic_regression",
+        architecture: "LogisticRegression",
+        version: 3,
+        status: "ACTIVE",
+        created_at: "2026-12-17T18:00:00Z",
+        metrics: { accuracy: 0.2444, macro_f1: 0.2384, weighted_f1: 0.2384, test_samples: 90 },
+      },
+      {
+        id: "lr-v2",
+        name: "Logistic Regression",
+        model_type: "logistic_regression",
+        architecture: "LogisticRegression",
+        version: 2,
+        status: "INACTIVE",
+        created_at: "2026-12-09T06:00:00Z",
+        metrics: { accuracy: 0.3067, macro_f1: 0.2891, weighted_f1: 0.3268, test_samples: 3000 },
+      },
+      {
+        id: "dmg-v2",
+        name: "Vehicle Damage Severity",
+        model_type: "vehicle_damage_resnet18",
+        architecture: "ResNet18",
+        version: 2,
+        status: "ACTIVE",
+        created_at: "2026-12-17T18:06:00Z",
+        metrics: { accuracy: 0.3333, macro_f1: 0.1667, test_samples: 6 },
+      },
+    ];
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/auth/me")) {
+        return new Response(localStorage.getItem("roadsafe_user"), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/models/ablation")) {
+        return new Response(JSON.stringify({ available: false, results: {} }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/models")) {
+        return new Response(JSON.stringify(sampleModels), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AuthProvider>
+            <ModelsPage mode="registry" />
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText(/Current Active Versions by Family/i)).toBeInTheDocument();
+    expect(screen.getByText(/2-column fixture schema/i)).toBeInTheDocument();
+    expect(screen.getByText(/Unresolved external dataset licensing/i)).toBeInTheDocument();
+    expect(screen.getByText(/Weak validation \(6 samples/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Activate$/i }));
+    expect(await screen.findByText(/Activate Logistic Regression v2\?/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/i }));
+    unmount();
+
+    // Verify VIEWER gets read-only access (no Activate/Deactivate/Rollback buttons)
+    localStorage.setItem(
+      "roadsafe_user",
+      JSON.stringify({ id: "u2", email: "viewer@roadsafe.ai", full_name: "Viewer", role: "VIEWER" })
+    );
+    const qcViewer = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qcViewer}>
+        <MemoryRouter>
+          <AuthProvider>
+            <ModelsPage mode="registry" />
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText(/Read-only access/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Activate$/i })).not.toBeInTheDocument();
+
     fetchSpy.mockRestore();
     localStorage.removeItem("roadsafe_token");
     localStorage.removeItem("roadsafe_user");

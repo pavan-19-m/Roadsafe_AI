@@ -515,3 +515,103 @@ def test_stage_g_batch_shap_mapping_diagnostics_and_resume():
             assert any("Worker failed:" in l for l in (checked.logs or []))
         finally:
             db.close()
+
+
+def test_stage_h_user_controlled_model_version_management():
+    """Verify RBAC, checkpoint validation, audit history, rollback, deactivation guard, prediction, and concurrency."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with TestClient(app) as client:
+        admin_tok = client.post("/api/v1/auth/login", json={"email": "admin@roadsafe.ai", "password": "Phase5Test!123"}).json()["access_token"]
+        viewer_tok = client.post("/api/v1/auth/login", json={"email": "p10viewer@roadsafe.ai", "password": "Phase10Viewer!123"}).json()["access_token"]
+        analyst_tok = client.post("/api/v1/auth/login", json={"email": "p10analyst@roadsafe.ai", "password": "Phase10Analyst!123"}).json()["access_token"]
+
+        admhdr = {"Authorization": f"Bearer {admin_tok}"}
+        vhdr = {"Authorization": f"Bearer {viewer_tok}"}
+        ahdr = {"Authorization": f"Bearer {analyst_tok}"}
+
+        db = SessionLocal()
+        try:
+            lr_v2 = db.query(ModelRecord).filter_by(model_type="logistic_regression", version=2).first()
+            lr_v3 = db.query(ModelRecord).filter_by(model_type="logistic_regression", version=3).first()
+            assert lr_v2 is not None and lr_v3 is not None
+            lr_v2_id, lr_v3_id = lr_v2.id, lr_v3.id
+
+            # Seed an invalid-checkpoint record to verify rejection
+            broken = ModelRecord(
+                name="Broken LR",
+                model_type="logistic_regression",
+                architecture="LogisticRegression",
+                version=99,
+                artifact_path="artifacts/models/does_not_exist_99.joblib",
+                metrics={"macro_f1": 0.0},
+                status="INACTIVE",
+            )
+            db.add(broken)
+            db.commit()
+            broken_id = broken.id
+        finally:
+            db.close()
+
+        # 1. Unauthorized (VIEWER / ANALYST) rejected with 403
+        assert client.patch(f"/api/v1/models/{lr_v3_id}/status?status_value=ACTIVE", headers=vhdr).status_code == 403
+        assert client.patch(f"/api/v1/models/{lr_v3_id}/status?status_value=ACTIVE", headers=ahdr).status_code == 403
+        assert client.post(f"/api/v1/models/{lr_v2_id}/rollback", headers=vhdr).status_code == 403
+
+        # 2. Invalid checkpoint rejected with 409
+        bad_act = client.patch(f"/api/v1/models/{broken_id}/status?status_value=ACTIVE", headers=admhdr)
+        assert bad_act.status_code == 409
+
+        # 3. Activate v3 (2-col), then switch back to v2 (16-col) with reason and verify prediction works
+        assert client.patch(f"/api/v1/models/{lr_v3_id}/status?status_value=ACTIVE&reason=Test+switch", headers=admhdr).status_code == 200
+        sw_v2 = client.patch(f"/api/v1/models/{lr_v2_id}/status?status_value=ACTIVE&reason=Restore+16+col+schema", headers=admhdr)
+        assert sw_v2.status_code == 200
+        assert sw_v2.json()["status"] == "ACTIVE"
+
+        schema_res = client.get(f"/api/v1/predictions/schema/{lr_v2_id}", headers=admhdr)
+        assert schema_res.status_code == 200
+        assert len(schema_res.json()["features"]) == 16
+
+        pred_res = client.post(
+            "/api/v1/predictions",
+            headers=admhdr,
+            json={
+                "model_id": lr_v2_id,
+                "include_shap": False,
+                "features": {
+                    "city": "Bengaluru", "state": "Karnataka", "latitude": 12.97, "longitude": 77.59,
+                    "hour": 21, "day_of_week": "Friday", "is_weekend": 0, "road_type": "Highway",
+                    "lanes": 4, "traffic_signal": 1, "weather": "Rain", "visibility": "Low",
+                    "temperature": 24.0, "traffic_density": "High", "vehicles_involved": 2, "is_peak_hour": 1,
+                },
+            },
+        )
+        assert pred_res.status_code == 200
+
+        # 4. Audit history & Rollback from v2 -> v3
+        hist = client.get(f"/api/v1/models/{lr_v2_id}/history", headers=admhdr).json()
+        assert len(hist["activation_history"]) >= 1
+        assert hist["activation_history"][0]["details"]["reason"] == "Restore 16 col schema"
+
+        rb = client.post(f"/api/v1/models/{lr_v2_id}/rollback?reason=Verify+rollback", headers=admhdr)
+        assert rb.status_code == 200
+        assert rb.json()["version"] == 3
+        assert rb.json()["status"] == "ACTIVE"
+
+        # 5. Prevent deactivating the only active version of a core required model
+        deact_only = client.patch(f"/api/v1/models/{lr_v3_id}/status?status_value=INACTIVE", headers=admhdr)
+        assert deact_only.status_code == 409
+
+        # 6. Concurrent activation serialized safely: exactly 1 ACTIVE remains
+        def _activate(mid):
+            return client.patch(f"/api/v1/models/{mid}/status?status_value=ACTIVE", headers=admhdr).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            codes = list(pool.map(_activate, [lr_v2_id, lr_v3_id]))
+        assert all(c == 200 for c in codes)
+
+        models_after = client.get("/api/v1/models?model_type=logistic_regression&status=ACTIVE", headers=admhdr).json()
+        assert len(models_after) == 1
+
+        # Restore v2 active on disposable _DB_COPY for clean state
+        client.patch(f"/api/v1/models/{lr_v2_id}/status?status_value=ACTIVE", headers=admhdr)
