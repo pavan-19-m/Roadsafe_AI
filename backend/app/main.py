@@ -52,6 +52,7 @@ async def lifespan(_: FastAPI):
         import sentry_sdk
         sentry_sdk.init(dsn=settings.SENTRY_DSN, traces_sample_rate=0.1)
     Base.metadata.create_all(bind=db_session.engine)
+    db_session.ensure_active_model_unique_index(db_session.engine)
     bootstrap_default_users()
     from .services.image_service import register_bundled_road_model
     from .services.bundled_runtime_service import restore_bundled_runtime

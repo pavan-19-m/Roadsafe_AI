@@ -9,7 +9,7 @@
 - **Tabular ML Suite:** HAKA (Autoencoder + `LatentFeatureAttention` + `KANLinear`), Standalone KAN, Logistic Regression (`class_weight="balanced"`), and HistGradientBoostingClassifier (**Random Forest is excluded from the required suite**).
 - **Computer Vision & Detection:** Accident Scene CNN (`ResNet18`), Road Hazard CNN (`RoadHazardCNN` 4-conv), Vehicle Damage Severity (`ResNet18` 3-class), and `FasterRCNN-ResNet50-FPN-V2` object detection.
 - **Explainable AI (XAI):** Global & local probability-space SHAP (`LinearExplainer`, `TreeExplainer`/Kernel, `KernelExplainer` with additivity check `<= 1e-4`), Grad-CAM (`layer4[-1]` / `conv4`), 8-section SHAP reasoning reports, and 6-section structured image reports.
-- **Platform & Security:** FastAPI + SQLAlchemy + Alembic (`0001_baseline`), React 19 + TypeScript + Three.js/R3F 3D scenes, Argon2id + HS256 JWT + rotating refresh tokens + double-submit CSRF + RBAC (`ADMIN`/`ANALYST`/`VIEWER`).
+- **Platform & Security:** FastAPI + SQLAlchemy + Alembic (`0001_baseline`–`0002_model_active_unique_index`), React 19 + TypeScript + Three.js/R3F 3D scenes, Argon2id + HS256 JWT + rotating refresh tokens + double-submit CSRF + RBAC (`ADMIN`/`ANALYST`/`VIEWER`), and database-enforced single-active-model concurrency protection.
 - **Automatic Report Generation Studio (Phase 2):** 11 report categories + one-click Complete System Report, automatic data collection from DB/storage, Matplotlib charts & Grad-CAM embedding, and authenticated **PDF (`reportlab`), DOCX (`python-docx`), Markdown, and CSV** exports.
 
 ---

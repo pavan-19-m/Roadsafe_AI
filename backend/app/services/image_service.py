@@ -8,6 +8,7 @@ import uuid
 from typing import List, Optional, Tuple
 import numpy as np
 import torch
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.exceptions import AppError, NotFoundError
@@ -72,6 +73,10 @@ def train_and_register_cnn(db: Session, user_id: Optional[str] = None, epochs: i
         notes="Binary road surface hazard classification (Plain vs Pothole), 70/10/20 split.",
         status="ACTIVE",
     )
+    db.query(ModelRecord).filter(
+        ModelRecord.model_type == "road_hazard_cnn",
+        ModelRecord.status == "ACTIVE",
+    ).update({"status": "INACTIVE"}, synchronize_session=False)
     db.add(rec)
     db.commit()
     db.refresh(rec)
@@ -107,6 +112,10 @@ def train_and_register_accident_cnn(db: Session, user_id: Optional[str] = None, 
         notes="Traffic Accident vs Non_Accident scene classification (hiennguyen9874/traffic-accident-detection), 70/10/20 split.",
         status="ACTIVE",
     )
+    db.query(ModelRecord).filter(
+        ModelRecord.model_type == "accident_scene_cnn",
+        ModelRecord.status == "ACTIVE",
+    ).update({"status": "INACTIVE"}, synchronize_session=False)
     db.add(rec)
     db.commit()
     db.refresh(rec)
@@ -127,15 +136,24 @@ def register_bundled_road_model(db: Session):
     LegacyRoadHazardCNN().load_state_dict(checkpoint["model_state_dict"])
     digest = hashlib.sha256(raw).hexdigest()
     key = f"artifacts/models/road_legacy_{digest}.pt"
-    get_storage().put_bytes(key, raw)
-    db.add(ModelRecord(
-        name="Road Hazard CNN (Bundled Legacy)", model_type="road_hazard_cnn",
-        architecture="Legacy four-layer RoadHazardCNN", version=1, artifact_path=key,
-        configuration={"origin": "bundled legacy", "artifact_sha256": digest},
-        metrics={"legacy_validation_accuracy": checkpoint.get("final_val_acc")},
-        status="ACTIVE",
-    ))
-    db.commit()
+    storage = get_storage()
+    if not storage.exists(key):
+        try:
+            storage.put_bytes(key, raw)
+        except PermissionError:
+            if not storage.exists(key):
+                raise
+    try:
+        db.add(ModelRecord(
+            name="Road Hazard CNN (Bundled Legacy)", model_type="road_hazard_cnn",
+            architecture="Legacy four-layer RoadHazardCNN", version=1, artifact_path=key,
+            configuration={"origin": "bundled legacy", "artifact_sha256": digest},
+            metrics={"legacy_validation_accuracy": checkpoint.get("final_val_acc")},
+            status="ACTIVE",
+        ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
 
 
 def load_active_cnn(db: Session) -> tuple[RoadHazardCNN, ModelRecord]:

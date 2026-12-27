@@ -13,6 +13,7 @@ def log_audit_event(
     resource_id: Optional[str] = None,
     details: Optional[Dict[str, Any]] = None,
     ip_address: Optional[str] = None,
+    commit: bool = True,
 ) -> AuditLog:
     entry = AuditLog(
         user_id=user_id,
@@ -23,6 +24,7 @@ def log_audit_event(
         ip_address=ip_address,
     )
     db.add(entry)
-    db.commit()
-    db.refresh(entry)
+    if commit:
+        db.commit()
+        db.refresh(entry)
     return entry

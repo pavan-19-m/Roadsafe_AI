@@ -8,6 +8,8 @@ import threading
 import torch
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from ...core.exceptions import AppError, NotFoundError
@@ -174,6 +176,22 @@ def verify_model(model_id: str, db: Session = Depends(get_db), _: User = Depends
     return {"compatible": True, "detail": "Checkpoint loaded successfully", **details}
 
 
+def _begin_locked_model_tx(db: Session, model_id: str) -> ModelRecord:
+    """Start a write-locked transaction across threads and processes, then load target ModelRecord."""
+    dialect = db.bind.dialect.name if db.bind is not None else ""
+    if dialect == "sqlite":
+        # End any prior read-only implicit transaction so BEGIN IMMEDIATE acquires the RESERVED write lock.
+        if db.in_transaction():
+            db.rollback()
+        db.execute(text("BEGIN IMMEDIATE"))
+    rec = db.query(ModelRecord).filter(ModelRecord.id == model_id).first()
+    if not rec:
+        raise NotFoundError("Model not found")
+    if dialect == "postgresql":
+        db.query(ModelRecord).filter(ModelRecord.model_type == rec.model_type).with_for_update().all()
+    return rec
+
+
 @router.patch("/{model_id}/status", response_model=ModelRecordOut)
 def set_model_status(
     model_id: str,
@@ -183,56 +201,64 @@ def set_model_status(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(Role.ADMIN)),
 ):
+    actor_id = user.id
+    client_ip = request.client.host if request.client else None
     with _status_lock:
-        rec = db.query(ModelRecord).filter(ModelRecord.id == model_id).first()
-        if not rec:
-            raise NotFoundError("Model not found")
-        prev_status = rec.status
-        prev_active = (
-            db.query(ModelRecord)
-            .filter(
-                ModelRecord.model_type == rec.model_type,
-                ModelRecord.id != rec.id,
-                ModelRecord.status == "ACTIVE",
-            )
-            .order_by(ModelRecord.version.desc())
-            .first()
-        )
-        if status_value == "ACTIVE":
-            try:
-                check_artifacts(rec)
-            except Exception as exc:
-                raise AppError(f"Cannot activate this version: {exc}", status_code=409) from exc
-            db.query(ModelRecord).filter(
-                ModelRecord.model_type == rec.model_type, ModelRecord.id != rec.id, ModelRecord.status == "ACTIVE"
-            ).update({"status": "INACTIVE"}, synchronize_session=False)
-        else:
-            if rec.model_type in _CORE_REQUIRED_TYPES and prev_status == "ACTIVE" and prev_active is None:
-                raise AppError(
-                    f"Cannot deactivate the only active version for '{rec.model_type}'. Activate a replacement version first.",
-                    status_code=409,
+        try:
+            rec = _begin_locked_model_tx(db, model_id)
+            prev_status = rec.status
+            prev_active = (
+                db.query(ModelRecord)
+                .filter(
+                    ModelRecord.model_type == rec.model_type,
+                    ModelRecord.id != rec.id,
+                    ModelRecord.status == "ACTIVE",
                 )
-        rec.status = status_value
-        db.commit()
-        db.refresh(rec)
-        log_audit_event(
-            db,
-            "MODEL_STATUS_CHANGE",
-            "model",
-            user_id=user.id,
-            resource_id=rec.id,
-            details={
-                "status": status_value,
-                "previous_status": prev_status,
-                "model_type": rec.model_type,
-                "version": rec.version,
-                "previous_active_id": prev_active.id if prev_active else None,
-                "previous_active_version": prev_active.version if prev_active else None,
-                "reason": (reason or "").strip() or "Administrator registry update",
-            },
-            ip_address=request.client.host if request.client else None,
-        )
-        return ModelRecordOut.model_validate(rec)
+                .order_by(ModelRecord.version.desc())
+                .first()
+            )
+            if status_value == "ACTIVE":
+                try:
+                    check_artifacts(rec)
+                except Exception as exc:
+                    raise AppError(f"Cannot activate this version: {exc}", status_code=409) from exc
+                db.query(ModelRecord).filter(
+                    ModelRecord.model_type == rec.model_type, ModelRecord.id != rec.id, ModelRecord.status == "ACTIVE"
+                ).update({"status": "INACTIVE"}, synchronize_session=False)
+            else:
+                if rec.model_type in _CORE_REQUIRED_TYPES and prev_status == "ACTIVE" and prev_active is None:
+                    raise AppError(
+                        f"Cannot deactivate the only active version for '{rec.model_type}'. Activate a replacement version first.",
+                        status_code=409,
+                    )
+            rec.status = status_value
+            log_audit_event(
+                db,
+                "MODEL_STATUS_CHANGE",
+                "model",
+                user_id=actor_id,
+                resource_id=rec.id,
+                details={
+                    "status": status_value,
+                    "previous_status": prev_status,
+                    "model_type": rec.model_type,
+                    "version": rec.version,
+                    "previous_active_id": prev_active.id if prev_active else None,
+                    "previous_active_version": prev_active.version if prev_active else None,
+                    "reason": (reason or "").strip() or "Administrator registry update",
+                },
+                ip_address=client_ip,
+                commit=False,
+            )
+            db.commit()
+            db.refresh(rec)
+            return ModelRecordOut.model_validate(rec)
+        except (IntegrityError, OperationalError) as exc:
+            db.rollback()
+            raise AppError("Concurrent model activation conflict; please retry.", status_code=409) from exc
+        except Exception:
+            db.rollback()
+            raise
 
 
 @router.post("/{model_id}/rollback", response_model=ModelRecordOut)
@@ -243,60 +269,68 @@ def rollback_model_version(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(Role.ADMIN)),
 ):
+    actor_id = user.id
+    client_ip = request.client.host if request.client else None
     with _status_lock:
-        rec = db.query(ModelRecord).filter(ModelRecord.id == model_id).first()
-        if not rec:
-            raise NotFoundError("Model not found")
-        last_change = (
-            db.query(AuditLog)
-            .filter(
-                AuditLog.resource_type == "model",
-                AuditLog.resource_id == rec.id,
-                AuditLog.action.in_(["MODEL_STATUS_CHANGE", "MODEL_ROLLBACK"]),
-            )
-            .order_by(AuditLog.created_at.desc())
-            .first()
-        )
-        prev_id = (last_change.details or {}).get("previous_active_id") if last_change else None
-        target = db.get(ModelRecord, prev_id) if prev_id else None
-        if not target or target.id == rec.id or target.model_type != rec.model_type:
-            target = (
-                db.query(ModelRecord)
+        try:
+            rec = _begin_locked_model_tx(db, model_id)
+            last_change = (
+                db.query(AuditLog)
                 .filter(
-                    ModelRecord.model_type == rec.model_type,
-                    ModelRecord.id != rec.id,
-                    ModelRecord.status == "INACTIVE",
+                    AuditLog.resource_type == "model",
+                    AuditLog.resource_id == rec.id,
+                    AuditLog.action.in_(["MODEL_STATUS_CHANGE", "MODEL_ROLLBACK"]),
                 )
-                .order_by(ModelRecord.version.desc())
+                .order_by(AuditLog.created_at.desc())
                 .first()
             )
-        if not target:
-            raise AppError("No earlier compatible version available to roll back to", status_code=409)
-        try:
-            check_artifacts(target)
-        except Exception as exc:
-            raise AppError(f"Rollback target failed compatibility verification: {exc}", status_code=409) from exc
+            prev_id = (last_change.details or {}).get("previous_active_id") if last_change else None
+            target = db.get(ModelRecord, prev_id) if prev_id else None
+            if not target or target.id == rec.id or target.model_type != rec.model_type:
+                target = (
+                    db.query(ModelRecord)
+                    .filter(
+                        ModelRecord.model_type == rec.model_type,
+                        ModelRecord.id != rec.id,
+                        ModelRecord.status == "INACTIVE",
+                    )
+                    .order_by(ModelRecord.version.desc())
+                    .first()
+                )
+            if not target:
+                raise AppError("No earlier compatible version available to roll back to", status_code=409)
+            try:
+                check_artifacts(target)
+            except Exception as exc:
+                raise AppError(f"Rollback target failed compatibility verification: {exc}", status_code=409) from exc
 
-        db.query(ModelRecord).filter(
-            ModelRecord.model_type == rec.model_type, ModelRecord.id != target.id, ModelRecord.status == "ACTIVE"
-        ).update({"status": "INACTIVE"}, synchronize_session=False)
-        target.status = "ACTIVE"
-        db.commit()
-        db.refresh(target)
-        log_audit_event(
-            db,
-            "MODEL_ROLLBACK",
-            "model",
-            user_id=user.id,
-            resource_id=target.id,
-            details={
-                "status": "ACTIVE",
-                "model_type": target.model_type,
-                "version": target.version,
-                "previous_active_id": rec.id,
-                "previous_active_version": rec.version,
-                "reason": (reason or "").strip() or f"Rolled back from v{rec.version} to v{target.version}",
-            },
-            ip_address=request.client.host if request.client else None,
-        )
-        return ModelRecordOut.model_validate(target)
+            db.query(ModelRecord).filter(
+                ModelRecord.model_type == rec.model_type, ModelRecord.id != target.id, ModelRecord.status == "ACTIVE"
+            ).update({"status": "INACTIVE"}, synchronize_session=False)
+            target.status = "ACTIVE"
+            log_audit_event(
+                db,
+                "MODEL_ROLLBACK",
+                "model",
+                user_id=actor_id,
+                resource_id=target.id,
+                details={
+                    "status": "ACTIVE",
+                    "model_type": target.model_type,
+                    "version": target.version,
+                    "previous_active_id": rec.id,
+                    "previous_active_version": rec.version,
+                    "reason": (reason or "").strip() or f"Rolled back from v{rec.version} to v{target.version}",
+                },
+                ip_address=client_ip,
+                commit=False,
+            )
+            db.commit()
+            db.refresh(target)
+            return ModelRecordOut.model_validate(target)
+        except (IntegrityError, OperationalError) as exc:
+            db.rollback()
+            raise AppError("Concurrent model rollback conflict; please retry.", status_code=409) from exc
+        except Exception:
+            db.rollback()
+            raise
