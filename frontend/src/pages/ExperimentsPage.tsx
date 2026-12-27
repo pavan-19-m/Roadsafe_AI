@@ -1,9 +1,17 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { AiActivityOrb } from "../components/AiActivityOrb";
-import { ErrorAlert, LoadingSkeleton, NoticeAlert, PageHeader, StatusBadge } from "../components/UiPrimitives";
+import {
+  ConfirmDialog,
+  EmptyState,
+  ErrorAlert,
+  LoadingSkeleton,
+  NoticeAlert,
+  PageHeader,
+  StatusBadge,
+} from "../components/UiPrimitives";
 
 interface TrainingJob {
   id: string;
@@ -13,7 +21,7 @@ interface TrainingJob {
   created_at: string;
   completed_at?: string | null;
   configuration: Record<string, unknown>;
-  error_message?: string;
+  error_message?: string | null;
   logs: string[];
 }
 
@@ -59,14 +67,63 @@ interface MappingDiagnostics {
   suggested_aliases: Record<string, string>;
 }
 
+type JobFilter = "ALL" | "COMPLETED" | "FAILED" | "RUNNING";
+
+function formatStamp(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+function summarizeJob(job: TrainingJob): { title: string; subtitle: string } {
+  const cfg = job.configuration || {};
+  if (job.model_type === "batch_shap") {
+    const ver = cfg.model_version != null ? `Model v${String(cfg.model_version)}` : "Tabular Model";
+    const rows = cfg.rows != null ? `${Number(cfg.rows).toLocaleString()} rows` : "CSV batch";
+    return {
+      title: "Batch SHAP Prediction",
+      subtitle: `${ver} · ${rows}`,
+    };
+  }
+  if (job.model_type === "report_generation") {
+    const repTitle = typeof cfg.title === "string" && cfg.title ? cfg.title : "System Report";
+    return {
+      title: `Report Generation — ${repTitle}`,
+      subtitle: typeof cfg.report_type === "string" ? cfg.report_type.replace(/_/g, " ") : "Automatic report",
+    };
+  }
+  if (job.model_type === "vehicle_damage_resnet18") {
+    const fname = typeof cfg.filename === "string" && cfg.filename ? cfg.filename : "Image archive";
+    return {
+      title: "Vehicle Damage Severity Training",
+      subtitle: fname,
+    };
+  }
+  const models = Array.isArray(cfg.model_types) ? (cfg.model_types as string[]).join(", ") : job.model_type;
+  const epochs = cfg.epochs != null ? ` · ${String(cfg.epochs)} epochs` : "";
+  return {
+    title: "Tabular Model Training",
+    subtitle: `${models}${epochs}`,
+  };
+}
+
+function matchesFilter(status: string, filter: JobFilter): boolean {
+  if (filter === "ALL") return true;
+  if (filter === "COMPLETED") return status === "COMPLETED";
+  if (filter === "FAILED") return status === "FAILED" || status === "CANCELLED";
+  return status === "RUNNING" || status === "QUEUED" || status === "INTERRUPTED";
+}
+
 export function ExperimentsPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
+  const [filter, setFilter] = useState<JobFilter>("ALL");
   const [notice, setNotice] = useState("");
   const [err, setErr] = useState("");
   const [recoverJobId, setRecoverJobId] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [aliases, setAliases] = useState<Record<string, string>>({});
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [resuming, setResuming] = useState(false);
 
   const { data: jobs, isLoading: jobsLoading } = useQuery({
@@ -102,6 +159,24 @@ export function ExperimentsPage() {
   );
 
   const activeJob = (jobs || []).find((j) => ["QUEUED", "RUNNING"].includes(j.status));
+  const batchRunning = (jobs || []).some(
+    (j) => j.model_type === "batch_shap" && ["QUEUED", "RUNNING"].includes(j.status)
+  );
+
+  const filterCounts = useMemo(() => {
+    const list = jobs || [];
+    return {
+      ALL: list.length,
+      COMPLETED: list.filter((j) => matchesFilter(j.status, "COMPLETED")).length,
+      FAILED: list.filter((j) => matchesFilter(j.status, "FAILED")).length,
+      RUNNING: list.filter((j) => matchesFilter(j.status, "RUNNING")).length,
+    };
+  }, [jobs]);
+
+  const filteredJobs = useMemo(
+    () => (jobs || []).filter((j) => matchesFilter(j.status, filter)),
+    [jobs, filter]
+  );
 
   const computedMatched = diag
     ? diag.required_features
@@ -120,6 +195,7 @@ export function ExperimentsPage() {
     setNotice("");
     setSelectedModelId("");
     setAliases({});
+    setConfirmOpen(false);
     setRecoverJobId((prev) => (prev === jobId ? null : jobId));
   };
 
@@ -129,7 +205,8 @@ export function ExperimentsPage() {
   };
 
   const handleResume = async () => {
-    if (!recoverJobId || !diag) return;
+    if (!recoverJobId || !diag || resuming) return;
+    setConfirmOpen(false);
     setErr("");
     setNotice("");
     setResuming(true);
@@ -144,7 +221,7 @@ export function ExperimentsPage() {
           },
         }),
       });
-      setNotice(`Batch SHAP job ${recoverJobId.slice(0, 8)} resumed with updated feature mapping.`);
+      setNotice("Batch SHAP resume queued. Monitoring live worker status...");
       setRecoverJobId(null);
       await qc.invalidateQueries({ queryKey: ["exp-training-jobs"] });
     } catch (error) {
@@ -154,19 +231,23 @@ export function ExperimentsPage() {
     }
   };
 
+  const activeTargetModel =
+    tabularModels.find((m) => m.id === (selectedModelId || diag?.model_id)) ||
+    (diag ? { name: diag.model_name, version: diag.model_version } : null);
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Experiment History"
-        subtitle="Training runs, unseen CSV jobs and image Grad-CAM experiments."
+        subtitle="Readable summaries of model training, batch SHAP jobs, and image evaluation runs."
       />
 
       {err && <ErrorAlert message={err} />}
       {notice && <NoticeAlert message={notice} />}
       {activeJob && (
         <AiActivityOrb
-          state="working"
-          detail={`Running ${activeJob.model_type} (${Math.round((activeJob.progress || 0) * 100)}%)`}
+          state={activeJob.status === "QUEUED" ? "connecting" : "working"}
+          detail={`${summarizeJob(activeJob).title} — ${activeJob.status} (${Math.round((activeJob.progress || 0) * 100)}%)`}
         />
       )}
 
@@ -320,11 +401,11 @@ export function ExperimentsPage() {
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
-                  disabled={!canResumeNow || resuming}
-                  onClick={handleResume}
+                  disabled={!canResumeNow || resuming || batchRunning}
+                  onClick={() => setConfirmOpen(true)}
                   className="rs-btn-primary px-4 py-2 text-xs disabled:opacity-50"
                 >
-                  {resuming ? "Resuming..." : "Validate & Resume Batch SHAP"}
+                  {resuming ? "Queueing Resume..." : batchRunning ? "Another Batch Running..." : "Review & Resume Batch SHAP"}
                 </button>
               </div>
             </div>
@@ -334,47 +415,119 @@ export function ExperimentsPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="rs-card p-4">
-          <h2 className="mb-3 text-sm font-semibold text-[#F2F4F5]">Training and CSV Jobs</h2>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#F2F4F5]">Training and CSV Jobs</h2>
+            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter jobs by status">
+              {(
+                [
+                  { id: "ALL", label: "All" },
+                  { id: "COMPLETED", label: "Completed" },
+                  { id: "FAILED", label: "Failed" },
+                  { id: "RUNNING", label: "Running" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === tab.id}
+                  onClick={() => setFilter(tab.id)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    filter === tab.id
+                      ? "bg-[#E04F45] text-white"
+                      : "border border-[#243A4E] bg-[#0D151D] text-[#9FB0BF] hover:text-[#F2F4F5]"
+                  }`}
+                >
+                  {tab.label} ({filterCounts[tab.id]})
+                </button>
+              ))}
+            </div>
+          </div>
+
           {jobsLoading ? (
             <LoadingSkeleton rows={3} />
+          ) : filteredJobs.length === 0 ? (
+            <EmptyState
+              title="No matching jobs"
+              description="No jobs match the selected status filter."
+            />
           ) : (
-            <div className="space-y-2 text-xs">
-              {(jobs || []).map((j) => {
+            <div className="space-y-2.5 text-xs">
+              {filteredJobs.map((j) => {
+                const summary = summarizeJob(j);
+                const pct =
+                  j.status === "COMPLETED" && j.progress >= 1
+                    ? 100
+                    : Math.min(99, Math.round((j.progress || 0) * 100));
                 const canRecover =
                   j.model_type === "batch_shap" &&
                   ["INTERRUPTED", "CANCELLED", "FAILED"].includes(j.status) &&
                   user?.role !== "VIEWER";
+
                 return (
-                  <div key={j.id} className="flex items-start justify-between gap-3 rounded-lg border border-[#253A4D] bg-[#101820] p-3">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="font-medium text-[#F2F4F5]">
-                        {j.model_type === "batch_shap" ? "Batch SHAP Prediction" : j.model_type}
+                  <div key={j.id} className="rounded-lg border border-[#253A4D] bg-[#101820] p-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#F2F4F5]">{summary.title}</div>
+                        <div className="mt-0.5 text-[11px] text-[#9FB0BF]">{summary.subtitle}</div>
                       </div>
-                      <div className="text-[11px] text-[#A7B1BA]">
-                        {new Date(j.created_at).toLocaleString()} ·{" "}
-                        {j.status === "COMPLETED" ? "100%" : `${Math.round((j.progress || 0) * 100)}%`}
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono text-[11px] text-[#9FB0BF]">{pct}%</span>
+                        <StatusBadge status={j.status} />
                       </div>
-                      {j.error_message && <p className="text-red-300">{j.error_message}</p>}
-                      {canRecover && (
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#9FB0BF]">
+                      <span>Started: {formatStamp(j.created_at)}</span>
+                      {j.completed_at && <span>Completed: {formatStamp(j.completed_at)}</span>}
+                    </div>
+
+                    {j.error_message && (
+                      <p className="mt-2 rounded border border-[#E04F45]/30 bg-[#E04F45]/10 px-2.5 py-1.5 text-[11px] text-[#F2A09A]">
+                        {j.error_message}
+                      </p>
+                    )}
+
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      {canRecover ? (
                         <button
                           type="button"
+                          disabled={batchRunning}
                           onClick={() => openRecovery(j.id)}
-                          className="mt-1 inline-block text-xs font-medium text-[#38BDF8] underline hover:text-sky-300"
+                          className="text-xs font-medium text-[#38BDF8] underline hover:text-sky-300 disabled:opacity-50"
                         >
                           Configure Mapping &amp; Resume
                         </button>
+                      ) : (
+                        <span />
                       )}
-                      <details className="mt-1">
-                        <summary className="cursor-pointer text-[#9FB0BF] hover:text-[#F2F4F5]">Configuration and logs</summary>
-                        <pre className="mt-1 max-h-64 max-w-full overflow-auto whitespace-pre-wrap text-[11px] text-[#9FB0BF]">
-                          {JSON.stringify(j.configuration, null, 2)}
-                        </pre>
-                        <ul className="mt-1 space-y-0.5 text-[11px] text-[#9FB0BF]">
-                          {j.logs.map((log, index) => <li key={index}>{log}</li>)}
-                        </ul>
+
+                      <details className="text-[11px] text-[#9FB0BF]">
+                        <summary className="cursor-pointer hover:text-[#F2F4F5]">
+                          Technical details &amp; logs
+                        </summary>
+                        <div className="mt-2 space-y-2 rounded border border-[#243A4E] bg-[#0D151D] p-2.5">
+                          <div className="font-mono text-[10px] text-[#9FB0BF]">
+                            Job ID: {j.id}
+                          </div>
+                          {j.logs.length > 0 && (
+                            <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-[#A7B1BA]">
+                              {j.logs.map((log, index) => (
+                                <li key={index}>{log}</li>
+                              ))}
+                            </ul>
+                          )}
+                          <details>
+                            <summary className="cursor-pointer text-[10px] text-[#6E8294] hover:text-[#9FB0BF]">
+                              Raw configuration
+                            </summary>
+                            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[10px] text-[#9FB0BF]">
+                              {JSON.stringify(j.configuration, null, 2)}
+                            </pre>
+                          </details>
+                        </div>
                       </details>
                     </div>
-                    <StatusBadge status={j.status} />
                   </div>
                 );
               })}
@@ -386,6 +539,11 @@ export function ExperimentsPage() {
           <h2 className="mb-3 text-sm font-semibold text-[#F2F4F5]">Image Batch Experiments</h2>
           {batchLoading ? (
             <LoadingSkeleton rows={3} />
+          ) : (batches || []).length === 0 ? (
+            <EmptyState
+              title="No image batch experiments"
+              description="Run a held-out or custom batch evaluation in Accident Intelligence."
+            />
           ) : (
             <div className="space-y-2 text-xs">
               {(batches || []).map((b) => (
@@ -407,6 +565,19 @@ export function ExperimentsPage() {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Confirm Batch SHAP Resume"
+        message={
+          activeTargetModel
+            ? `Resume Batch SHAP execution using ${activeTargetModel.name} v${activeTargetModel.version} with ${computedMatched.length}/${computedTotal} matched input features? Any previously saved row chunks and original job provenance will be preserved.`
+            : "Resume Batch SHAP execution with the validated feature mapping?"
+        }
+        confirmLabel="Resume Batch SHAP"
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={handleResume}
+      />
     </div>
   );
 }

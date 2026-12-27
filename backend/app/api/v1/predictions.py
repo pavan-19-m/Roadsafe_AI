@@ -445,8 +445,15 @@ def start_batch_job(
         db.add(job)
         db.commit()
         job_id = job.id
-        Thread(target=execute_batch_job, args=(job_id,), daemon=True).start()
-    return {"job_id": job_id}
+        try:
+            Thread(target=execute_batch_job, args=(job_id,), daemon=True).start()
+        except RuntimeError as exc:
+            job.status = "FAILED"
+            job.error_message = "Worker thread unavailable; please retry."
+            job.logs = [*(job.logs or []), f"Worker dispatch failed: {exc}"]
+            db.commit()
+            raise AppError("Batch worker unavailable. Please retry.", status_code=503) from exc
+    return {"job_id": job_id, "status": "QUEUED"}
 
 
 def execute_batch_job(job_id):
@@ -456,6 +463,7 @@ def execute_batch_job(job_id):
             return
         job.status = "RUNNING"
         job.started_at = datetime.now(timezone.utc)
+        job.logs = [*(job.logs or []), "Worker started execution."]
         db.commit()
         try:
             config = job.configuration
@@ -474,6 +482,9 @@ def execute_batch_job(job_id):
                     break
                 saved_rows.extend(json.loads(storage.get_bytes(chunk)))
             saved = len(saved_rows)
+            if saved:
+                job.logs = [*(job.logs or []), f"Reused {saved} persisted row(s) from saved chunks."]
+                db.commit()
 
             def progress(done, total, rows):
                 nonlocal saved
@@ -496,11 +507,13 @@ def execute_batch_job(job_id):
             storage.put_bytes(result_key, json.dumps(result, default=str, allow_nan=False).encode(), content_type="application/json")
             job.configuration = {**config, "result_key": result_key}
             job.progress, job.status = 1, "COMPLETED"
+            job.logs = [*(job.logs or []), f"Batch SHAP execution completed ({result.get('count', len(frame))} rows)."]
         except Exception as exc:
             db.rollback()
             db.refresh(job)
             if job.status != "CANCELLED":
                 job.status, job.error_message = "FAILED", str(exc)
+                job.logs = [*(job.logs or []), f"Worker failed: {exc}"]
         job.completed_at = datetime.now(timezone.utc)
         db.commit()
 
@@ -585,10 +598,17 @@ def resume_batch(
         config["mapping"] = profile.model_dump()
         job.configuration = config
         job.status, job.error_message, job.completed_at = "QUEUED", None, None
-        job.logs = [*job.logs, f"Resume requested for {target_model.name} v{target_model.version} ({len(diag['matched_features'])} matched features)."]
+        job.logs = [*(job.logs or []), f"Resume requested for {target_model.name} v{target_model.version} ({len(diag['matched_features'])} matched features)."]
         db.commit()
-        Thread(target=execute_batch_job, args=(job_id,), daemon=True).start()
-    return {"job_id": job_id}
+        try:
+            Thread(target=execute_batch_job, args=(job_id,), daemon=True).start()
+        except RuntimeError as exc:
+            job.status = "FAILED"
+            job.error_message = "Worker thread unavailable; please retry."
+            job.logs = [*(job.logs or []), f"Worker dispatch failed: {exc}"]
+            db.commit()
+            raise AppError("Batch worker unavailable. Please retry.", status_code=503) from exc
+    return {"job_id": job_id, "status": "QUEUED"}
 
 
 @router.get("/batch-jobs/{job_id}")

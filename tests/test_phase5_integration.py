@@ -57,6 +57,14 @@ def _isolate_phase5_runtime():
     os.environ["LOCAL_STORAGE_DIR"] = str(_STORAGE_COPY)
     os.environ["USE_CELERY_BROKER"] = "false"
     rebind_engine()
+    db = SessionLocal()
+    try:
+        for mtype in ("haka", "standalone_kan", "logistic_regression", "gradient_boosting"):
+            db.query(ModelRecord).filter(ModelRecord.model_type == mtype, ModelRecord.version == 2).update({"status": "ACTIVE"})
+            db.query(ModelRecord).filter(ModelRecord.model_type == mtype, ModelRecord.version > 2).update({"status": "INACTIVE"})
+        db.commit()
+    finally:
+        db.close()
 
 
 def _make_png_bytes(w=128, h=128, color=(120, 40, 40)) -> bytes:
@@ -383,6 +391,7 @@ def test_stage_g_batch_shap_mapping_diagnostics_and_resume():
             target_model_id = target_model.id
             target_model_version = target_model.version
             admin_user = db.query(User).filter_by(email="admin@roadsafe.ai").first()
+            admin_user_id = admin_user.id
 
             csv_bytes = b"Speed_Limit_kmph,Road_Surface,Accident_Severity\n40,Dry,Minor\n60,Wet,Serious\n80,Dry,Fatal\n"
             key = "datasets/inference/p10_test_resume.csv"
@@ -400,7 +409,7 @@ def test_stage_g_batch_shap_mapping_diagnostics_and_resume():
             # 2. Seed a failed batch_shap job (simulating legacy failed record)
             failed_job = TrainingJob(
                 model_type="batch_shap",
-                created_by=admin_user.id,
+                created_by=admin_user_id,
                 status="FAILED",
                 progress=0.0,
                 error_message="CSV maps to fewer than half of the model inputs. Review aliases and feature coverage.",
@@ -464,3 +473,45 @@ def test_stage_g_batch_shap_mapping_diagnostics_and_resume():
                 time.sleep(0.25)
             assert st["status"] == "COMPLETED"
             assert st["progress"] == 1.0
+            # Duplicate resume on COMPLETED job rejected with 409; original_configuration preserved
+            dup_res = client.post(f"/api/v1/predictions/batch-jobs/{job_id}/resume", headers=admhdr)
+            assert dup_res.status_code == 409
+            job_detail = client.get(f"/api/v1/training/{job_id}", headers=admhdr).json()
+            assert "original_configuration" in job_detail["configuration"]
+            assert any("Batch SHAP execution completed" in l for l in job_detail["logs"])
+
+        # 7. Worker failure path logs "Worker failed:" cleanly when source file hash mismatches
+        from backend.app.api.v1.predictions import execute_batch_job
+        db = SessionLocal()
+        try:
+            corrupt_job = TrainingJob(
+                model_type="batch_shap",
+                created_by=admin_user_id,
+                status="QUEUED",
+                progress=0.0,
+                configuration={
+                    "model_id": target_model_id,
+                    "model_version": target_model_version,
+                    "source_key": key,
+                    "mapping": {"aliases": {}, "categories": {}, "scales": {}, "target": None, "labels": {}, "confirmed_injury_semantics": False},
+                    "rows": 3,
+                    "dataset_sha256": "0" * 64,
+                },
+                logs=["Batch prediction queued."],
+                epoch_history=[],
+            )
+            db.add(corrupt_job)
+            db.commit()
+            corrupt_id = corrupt_job.id
+        finally:
+            db.close()
+
+        execute_batch_job(corrupt_id)
+        db = SessionLocal()
+        try:
+            checked = db.get(TrainingJob, corrupt_id)
+            assert checked.status == "FAILED"
+            assert "hash mismatch" in (checked.error_message or "").lower()
+            assert any("Worker failed:" in l for l in (checked.logs or []))
+        finally:
+            db.close()

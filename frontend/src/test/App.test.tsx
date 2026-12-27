@@ -7,6 +7,7 @@ import { Layout } from "../components/Layout";
 import { LoginPage } from "../pages/LoginPage";
 import { AiActivityOrb } from "../components/AiActivityOrb";
 import { AnalysisPage } from "../pages/AnalysisPage";
+import { ExperimentsPage } from "../pages/ExperimentsPage";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ShapReasoningReport, ShapReasoningData } from "../components/ShapReasoningReport";
 
@@ -229,5 +230,114 @@ describe("AnalysisPage Empty Cross-Tabulation Handling", () => {
     expect(await screen.findByText(/No cross-tabulation features available/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Severity Distribution/i })).toBeInTheDocument();
     fetchSpy.mockRestore();
+  });
+});
+
+describe("ExperimentsPage Readable Job History & Recovery", () => {
+  it("renders readable job summaries, status filters, expandable technical details, and recovery panel", async () => {
+    localStorage.setItem("roadsafe_token", "test-token");
+    localStorage.setItem(
+      "roadsafe_user",
+      JSON.stringify({ id: "u1", email: "admin@roadsafe.ai", full_name: "Admin", role: "ADMIN" })
+    );
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/auth/me")) {
+        return new Response(
+          JSON.stringify({ id: "u1", email: "admin@roadsafe.ai", full_name: "Admin", role: "ADMIN" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/mapping-diagnostics")) {
+        return new Response(
+          JSON.stringify({
+            job_id: "job-fail-1",
+            status: "FAILED",
+            error_message: "CSV maps to fewer than half of the model inputs.",
+            model_id: "m1",
+            model_name: "Proposed HAKA",
+            model_version: 4,
+            required_features: [
+              { name: "speed_kmh", type: "number", required: true },
+              { name: "surface", type: "category", required: true },
+            ],
+            csv_columns: ["Speed_Limit_kmph", "Road_Surface"],
+            current_mapping: { aliases: {}, categories: {}, scales: {}, target: null, labels: {}, confirmed_injury_semantics: false },
+            matched_features: [],
+            unmatched_features: ["speed_kmh", "surface"],
+            coverage_ratio: 0,
+            coverage_ok: false,
+            suggested_aliases: { Speed_Limit_kmph: "speed_kmh", Road_Surface: "surface" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/models")) {
+        return new Response(
+          JSON.stringify([{ id: "m1", name: "Proposed HAKA", model_type: "haka", version: 4, status: "INACTIVE" }]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/training")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "job-fail-1",
+              model_type: "batch_shap",
+              status: "FAILED",
+              progress: 0,
+              created_at: "2026-12-26T12:00:00Z",
+              completed_at: "2026-12-26T12:00:02Z",
+              configuration: { model_version: 4, rows: 1000, source_key: "datasets/secret.csv" },
+              error_message: "CSV maps to fewer than half of the model inputs.",
+              logs: ["Batch prediction queued.", "Worker failed: coverage < 50%"],
+            },
+            {
+              id: "job-ok-1",
+              model_type: "report_generation",
+              status: "COMPLETED",
+              progress: 1,
+              created_at: "2026-12-26T11:00:00Z",
+              completed_at: "2026-12-26T11:00:05Z",
+              configuration: { title: "Complete System Report", report_type: "complete_system" },
+              logs: ["Report generated."],
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/images/experiments")) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AuthProvider>
+            <ExperimentsPage />
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("Batch SHAP Prediction")).toBeInTheDocument();
+    expect(screen.getByText(/Report Generation — Complete System Report/i)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Failed \(1\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Completed \(1\)/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Completed \(1\)/i }));
+    expect(screen.queryByText("Batch SHAP Prediction")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Failed \(1\)/i }));
+    expect(screen.getByText("Batch SHAP Prediction")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Configure Mapping & Resume/i }));
+    expect(await screen.findByText(/Inspect & Map CSV Columns Before Resuming/i)).toBeInTheDocument();
+    expect(screen.getByText(/Unmatched: speed_kmh, surface/i)).toBeInTheDocument();
+    fetchSpy.mockRestore();
+    localStorage.removeItem("roadsafe_token");
+    localStorage.removeItem("roadsafe_user");
   });
 });
