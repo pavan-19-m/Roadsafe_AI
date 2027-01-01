@@ -59,15 +59,12 @@ Frontend dev server: `http://127.0.0.1:5173` (proxies `/api` to `http://127.0.0.
 ## Verification Commands
 
 ```bash
-# Backend isolated regression & Report Studio suites
-pytest tests/test_v2_backend.py tests/test_report_studio.py -v
+# Backend isolated regression, Report Studio, concurrency, and migration readiness suites
+.\.venv\Scripts\python.exe -m pytest tests/test_v2_backend.py tests/test_report_studio.py tests/test_phase5_integration.py tests/test_phase14_concurrency.py tests/test_phase15_migration_readiness.py -v
 
-# Full-stack integration, v2 model inference, and XAI validation (disposable copy)
-pytest tests/test_phase5_integration.py -v
-
-# Opt-in upgrade suite (against a disposable copy of data/roadsafe_v2.db & storage_objects/)
+# Opt-in upgrade suite (ALWAYS use a disposable copy of data/roadsafe_v2.db & storage_objects/)
 # Set ROADSAFE_UPGRADE_TEST=1, DATABASE_URL, LOCAL_STORAGE_DIR, USE_CELERY_BROKER=false
-pytest tests/test_upgrade.py -v
+.\.venv\Scripts\python.exe -m pytest tests/test_upgrade.py -v
 
 # Frontend typecheck, unit tests, and production build
 cd frontend && npm run lint && npm test && npm run build
@@ -75,11 +72,19 @@ cd frontend && npm run lint && npm test && npm run build
 
 ---
 
+## Model Registry & Known Limitations
+
+- **Logistic Regression (`v3` ACTIVE vs. `v2` INACTIVE):** `v3` uses a **2-feature schema** (`speed_kmh`, `surface`) from fixture training (`macro_f1 = 0.2384`); the Prediction UI dynamically renders only those 2 fields when `v3` is selected. `v2` (`macro_f1 = 0.2891`) uses the full 16-column schema and can be activated by an administrator via the Model Registry UI.
+- **Vehicle Damage Severity (`v2` ACTIVE vs. `v1` INACTIVE):** `v2` was validated on **6 fixture samples** (`macro_f1 = 0.1667`, `fixture-a.zip` / `fixture-b.zip`) and is flagged with a low-sample warning in the UI. `v1` (`248` validation samples) uses `Vehicle_Severity_Training.zip`, whose external dataset licensing remains unresolved. Vehicle damage outputs classify visible vehicle damage (`Minor` / `Moderate` / `Severe`) and **never** establish human injury severity.
+- **Bundled Runtime Artifacts:** Three tracked files in `bundled_runtime/` exceed 5 MB (`accident_scene_cnn_v1_76a751cd.pt` 44.8 MB, `vehicle_damage_resnet18_...pt` 44.8 MB, `82450aca64b046deb64e8e66a3f0d56a.zip` 14.2 MB); all are under GitHub's 100 MB limit and retained for cold-start restoration.
+
+---
+
 ## Troubleshooting & Security Notes
 
 - **Production Secrets:** When `APP_ENV` is not `development` or `test`, `SECRET_KEY` must be set to a random >=32-character string and `DEBUG` must be `false`.
-- **Docker Stack:** Run `docker compose up --build -d` and `docker compose exec backend alembic upgrade head` on a Docker-enabled host to validate PostgreSQL 16, Redis 7, MinIO, and Celery.
-- **IEEE Research Manuscript:** Located in `research/ieee-paper/` (`manuscript/main.tex` and `manuscript/main.docx`). Not exposed on the website.
+- **Infrastructure Status:** Docker, PostgreSQL 16, Redis 7, MinIO, and Celery distributed worker execution are **not verified** on this Windows host (local validation used single-process SQLite + `LOCAL_STORAGE_DIR` + `USE_CELERY_BROKER=false`). Run `docker compose up --build -d` and `docker compose exec backend alembic upgrade head` on a Docker-enabled target host before multi-service production deployment.
+- **IEEE Research Manuscript:** Located in `research/ieee-paper/` (`manuscript/RoadSafe_AI_Research_Paper.pdf`, `manuscript/main.docx`, and `manuscript/main.tex`). Not exposed on the website.
 
 ---
 

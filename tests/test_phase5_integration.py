@@ -60,8 +60,13 @@ def _isolate_phase5_runtime():
     db = SessionLocal()
     try:
         for mtype in ("haka", "standalone_kan", "logistic_regression", "gradient_boosting"):
-            db.query(ModelRecord).filter(ModelRecord.model_type == mtype, ModelRecord.version == 2).update({"status": "ACTIVE"})
-            db.query(ModelRecord).filter(ModelRecord.model_type == mtype, ModelRecord.version > 2).update({"status": "INACTIVE"})
+            # Deactivate non-v2 rows before activating v2 to satisfy uq_models_active_per_type.
+            db.query(ModelRecord).filter(ModelRecord.model_type == mtype, ModelRecord.version != 2).update(
+                {"status": "INACTIVE"}, synchronize_session=False
+            )
+            db.query(ModelRecord).filter(ModelRecord.model_type == mtype, ModelRecord.version == 2).update(
+                {"status": "ACTIVE"}, synchronize_session=False
+            )
         db.commit()
     finally:
         db.close()

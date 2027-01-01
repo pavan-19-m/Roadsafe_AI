@@ -77,7 +77,21 @@ export async function fetchAuthenticatedBlob(path: string): Promise<Blob> {
   const headers = new Headers();
   const token = sessionStorage.getItem("roadsafe_access_token");
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const res = await fetch(`${API_BASE}${path}`, { headers, credentials: "include" });
+  let res = await fetch(`${API_BASE}${path}`, { headers, credentials: "include" });
+  if (res.status === 401) {
+    const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+    });
+    if (refreshRes.ok) {
+      const data = await refreshRes.json();
+      if (data.access_token) {
+        sessionStorage.setItem("roadsafe_access_token", data.access_token);
+        headers.set("Authorization", `Bearer ${data.access_token}`);
+      }
+      res = await fetch(`${API_BASE}${path}`, { headers, credentials: "include" });
+    }
+  }
   if (!res.ok) {
     let msg = `Download failed (${res.status})`;
     try {

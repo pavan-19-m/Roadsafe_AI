@@ -10,6 +10,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend ./backend
+COPY bundled_runtime ./bundled_runtime
+COPY saved_models ./saved_models
 COPY data ./data
 COPY alembic.ini .
 

@@ -1,16 +1,21 @@
-"""Phase 15: Existing database migration readiness test on a disposable copy of data/roadsafe_v2.db."""
+"""Phase 15: Existing database migration readiness test on a disposable pre-migration (0001) database."""
 
 from __future__ import annotations
 
 import multiprocessing
-import shutil
 from pathlib import Path
 
+import joblib
+import numpy as np
+import pandas as pd
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sklearn.compose import ColumnTransformer
+from sklearn.dummy import DummyClassifier
+from sklearn.preprocessing import StandardScaler
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.core.config import get_settings
@@ -18,6 +23,33 @@ from backend.app.db import session as db_session
 from backend.app.db.models import AuditLog, ModelRecord, User
 from backend.app.main import app
 from backend.app.security.auth import create_access_token, hash_password
+
+
+def _seed_joblib_artifacts(storage_dir: Path, name: str) -> tuple[str, str]:
+    art_dir = storage_dir / "artifacts" / "models"
+    art_dir.mkdir(parents=True, exist_ok=True)
+    art_rel = f"artifacts/models/{name}.joblib"
+    prep_rel = f"artifacts/models/{name}_prep.joblib"
+
+    df = pd.DataFrame({"speed_kmh": [1.0, 2.0, 3.0, 4.0], "vehicles_involved": [2.0, 3.0, 4.0, 5.0]})
+    y = np.array([0, 1, 2, 0])
+    pre = ColumnTransformer([("num", StandardScaler(), ["speed_kmh", "vehicles_involved"])])
+    pre.fit(df)
+    X_t = pre.transform(df).astype(np.float32)
+    clf = DummyClassifier(strategy="most_frequent").fit(X_t, y)
+
+    joblib.dump(clf, storage_dir / art_rel)
+    joblib.dump(
+        {
+            "preprocessor": pre,
+            "raw_feature_cols": ["speed_kmh", "vehicles_involved"],
+            "numeric_cols": ["speed_kmh", "vehicles_involved"],
+            "feature_names": ["speed_kmh", "vehicles_involved"],
+            "background_sample": X_t,
+        },
+        storage_dir / prep_rel,
+    )
+    return art_rel, prep_rel
 
 
 def _mp_activate(db_url: str, storage_dir: str, model_id: str, admin_id: str, admin_email: str, q) -> None:
@@ -40,17 +72,11 @@ def _mp_activate(db_url: str, storage_dir: str, model_id: str, admin_id: str, ad
         q.put((model_id, res.status_code))
 
 
-def test_disposable_copy_of_existing_db_migration_readiness(tmp_path: Path, monkeypatch):
+def test_disposable_pre_migration_db_migration_readiness(tmp_path: Path, monkeypatch):
     repo_root = Path(__file__).resolve().parents[1]
-    real_db = repo_root / "data" / "roadsafe_v2.db"
-    if not real_db.is_file():
-        pytest.skip("data/roadsafe_v2.db not present")
-
-    # Backup/copy real DB & storage to disposable temp paths (never touch original)
-    disp_db = tmp_path / "roadsafe_v2_disposable.db"
-    shutil.copy2(real_db, disp_db)
+    disp_db = tmp_path / "roadsafe_v2_pre_migration.db"
     disp_storage = tmp_path / "storage_objects"
-    shutil.copytree(repo_root / "storage_objects", disp_storage)
+    disp_storage.mkdir(parents=True, exist_ok=True)
 
     db_url = f"sqlite:///{disp_db.as_posix()}"
     monkeypatch.setenv("DATABASE_URL", db_url)
@@ -63,12 +89,73 @@ def test_disposable_copy_of_existing_db_migration_readiness(tmp_path: Path, monk
     cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "backend" / "alembic"))
 
-    # 1 & 2. Starting with duplicate active versions, migration 0002 MUST be blocked
+    # 1. Construct a disposable pre-migration database at revision 0001_baseline
+    command.upgrade(cfg, "0001_baseline")
+    eng = db_session.rebind_engine()
+
+    art1, prep1 = _seed_joblib_artifacts(disp_storage, "gb_v1")
+    art2, prep2 = _seed_joblib_artifacts(disp_storage, "gb_v2")
+
+    with db_session.SessionLocal() as db:
+        admin = User(
+            email="phase15-admin@roadsafe.ai",
+            full_name="Phase 15 Admin",
+            password_hash=hash_password("Phase15Admin!123"),
+            role="ADMIN",
+            is_active=True,
+        )
+        db.add(admin)
+        db.flush()
+        admin_id, admin_email = admin.id, admin.email
+
+        gb_v1 = ModelRecord(
+            name="Gradient Boosting",
+            model_type="gradient_boosting",
+            architecture="HistGradientBoostingClassifier",
+            version=1,
+            feature_names=["speed_kmh", "vehicles_involved"],
+            artifact_path=art1,
+            preprocessing_path=prep1,
+            status="ACTIVE",
+        )
+        gb_v2 = ModelRecord(
+            name="Gradient Boosting",
+            model_type="gradient_boosting",
+            architecture="HistGradientBoostingClassifier",
+            version=2,
+            feature_names=["speed_kmh", "vehicles_involved"],
+            artifact_path=art2,
+            preprocessing_path=prep2,
+            status="ACTIVE",
+        )
+        kan_v1 = ModelRecord(
+            name="Standalone KAN",
+            model_type="standalone_kan",
+            architecture="StandaloneKAN",
+            version=1,
+            feature_names=["speed_kmh", "vehicles_involved"],
+            artifact_path=art1,
+            preprocessing_path=prep1,
+            status="ACTIVE",
+        )
+        kan_v2 = ModelRecord(
+            name="Standalone KAN",
+            model_type="standalone_kan",
+            architecture="StandaloneKAN",
+            version=2,
+            feature_names=["speed_kmh", "vehicles_involved"],
+            artifact_path=art2,
+            preprocessing_path=prep2,
+            status="ACTIVE",
+        )
+        db.add_all([gb_v1, gb_v2, kan_v1, kan_v2])
+        db.commit()
+        gb_v1_id, gb_v2_id, kan_v1_id = gb_v1.id, gb_v2.id, kan_v1.id
+
+    # 2. Starting with duplicate active versions, migration 0002 MUST be blocked
     with pytest.raises(RuntimeError, match="gradient_boosting \\(2 active\\), standalone_kan \\(2 active\\)"):
         command.upgrade(cfg, "0002_model_active_unique_index")
 
-    # Confirm no model states were silently changed
-    eng = db_session.rebind_engine()
     with eng.connect() as conn:
         dups = conn.execute(
             text(
@@ -79,22 +166,6 @@ def test_disposable_copy_of_existing_db_migration_readiness(tmp_path: Path, monk
         assert [(r[0], r[1]) for r in dups] == [("gradient_boosting", 2), ("standalone_kan", 2)]
 
     # 3. Resolve duplicates explicitly as ADMIN through the API
-    with db_session.SessionLocal() as db:
-        admin = User(
-            email="phase15-admin@roadsafe.ai",
-            full_name="Phase 15 Admin",
-            password_hash=hash_password("Phase15Admin!123"),
-            role="ADMIN",
-            is_active=True,
-        )
-        db.add(admin)
-        db.commit()
-        admin_id, admin_email = admin.id, admin.email
-        gb_v1 = db.query(ModelRecord).filter_by(model_type="gradient_boosting", version=1).first()
-        kan_v1 = db.query(ModelRecord).filter_by(model_type="standalone_kan", version=1).first()
-        assert gb_v1 is not None and kan_v1 is not None
-        gb_v1_id, kan_v1_id = gb_v1.id, kan_v1.id
-
     headers = {"Authorization": f"Bearer {create_access_token(admin_id, 'ADMIN', admin_email)}"}
     with TestClient(app) as client:
         r1 = client.patch(
@@ -120,20 +191,11 @@ def test_disposable_copy_of_existing_db_migration_readiness(tmp_path: Path, monk
 
     with db_session.SessionLocal() as db:
         with pytest.raises(IntegrityError):
-            db.execute(
-                text(
-                    "UPDATE models SET status='ACTIVE' WHERE id = :id"
-                ),
-                {"id": gb_v1_id},
-            )
+            db.execute(text("UPDATE models SET status='ACTIVE' WHERE id = :id"), {"id": gb_v1_id})
             db.commit()
         db.rollback()
 
     # 6. Test concurrent activation & rollback on the migrated disposable DB
-    with db_session.SessionLocal() as db:
-        gb_v2 = db.query(ModelRecord).filter_by(model_type="gradient_boosting", version=2).first()
-        gb_v2_id = gb_v2.id
-
     ctx = multiprocessing.get_context("spawn")
     q = ctx.Queue()
     procs = [

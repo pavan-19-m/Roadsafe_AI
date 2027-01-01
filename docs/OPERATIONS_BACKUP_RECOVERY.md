@@ -2,7 +2,7 @@
 
 ## 1. Database Backup & Restore (SQLite Local Mode)
 - **Backup (non-destructive):** Copy `data/roadsafe_v2.db` while writes are quiesced (or using `sqlite3 data/roadsafe_v2.db ".backup data/roadsafe_v2.bak.db"`).
-- **Restore:** Stop the FastAPI server, copy the verified backup over `data/roadsafe_v2.db`, and run `alembic current` to confirm schema revision `0001_baseline`.
+- **Restore:** Stop the FastAPI server, copy the verified backup over `data/roadsafe_v2.db`, and run `alembic current` to confirm schema revision `0002_model_active_unique_index`.
 
 ## 2. Object Storage Backup
 - Back up `./storage_objects/` (datasets, model artifacts, Grad-CAM overlays, and Report Studio outputs) alongside the database so `ReportRecord.file_path` and `ModelRecord.artifact_path` stay synchronized.
